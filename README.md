@@ -20,3 +20,7 @@ Work in progress. Planned changes from OpenDia:
 Setup instructions will follow once these land.
 
 Video: _coming soon_
+
+---
+
+Built by Josh Mischung at [SlipFit AI](https://github.com/slipfit-ai).
