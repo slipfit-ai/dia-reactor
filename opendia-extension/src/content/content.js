@@ -6,12 +6,12 @@ if (typeof browser === 'undefined' && typeof chrome !== 'undefined') {
 }
 
 // Prevent multiple injections - especially important for Firefox
-if (typeof window.OpenDiaContentScriptLoaded !== 'undefined') {
-  console.log("OpenDia content script already loaded, skipping re-injection");
+if (typeof window.DiaReactorContentScriptLoaded !== 'undefined') {
+  console.log("dia-reactor content script already loaded, skipping re-injection");
 } else {
-  window.OpenDiaContentScriptLoaded = true;
+  window.DiaReactorContentScriptLoaded = true;
 
-console.log("OpenDia enhanced content script loaded");
+console.log("dia-reactor content script loaded");
 
 // Anti-Detection Platform Configuration
 const ANTI_DETECTION_PLATFORMS = {
@@ -1919,7 +1919,7 @@ class BrowserAutomation {
       intensity = 'medium', effect, duration = 10, remember } = data;
     
     // Remove existing custom styles
-    const existingStyle = document.getElementById('opendia-custom-style');
+    const existingStyle = document.getElementById('dia-reactor-custom-style');
     if (existingStyle) existingStyle.remove();
     
     let css = '';
@@ -1960,7 +1960,7 @@ class BrowserAutomation {
       
       if (css) {
         const styleElement = document.createElement('style');
-        styleElement.id = 'opendia-custom-style';
+        styleElement.id = 'dia-reactor-custom-style';
         styleElement.textContent = css;
         document.head.appendChild(styleElement);
       }
@@ -2154,7 +2154,7 @@ class BrowserAutomation {
     // Auto-remove effect after duration
     if (duration && duration > 0) {
       setTimeout(() => {
-        const effectStyle = document.getElementById('opendia-custom-style');
+        const effectStyle = document.getElementById('dia-reactor-custom-style');
         if (effectStyle) effectStyle.remove();
       }, duration * 1000);
     }

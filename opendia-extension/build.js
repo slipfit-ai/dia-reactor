@@ -14,11 +14,6 @@ async function buildForBrowser(browser) {
   await fs.copy('src', path.join(buildDir, 'src'));
   await fs.copy('icons', path.join(buildDir, 'icons'));
   
-  // Copy logo files for animated popup
-  if (await fs.pathExists('logo.mp4')) {
-    await fs.copy('logo.mp4', path.join(buildDir, 'logo.mp4'));
-  }
-  
   // Copy browser-specific manifest
   await fs.copy(
     `manifest-${browser}.json`,
@@ -65,7 +60,7 @@ async function createPackages() {
   try {
     // Create Chrome package
     console.log('Creating Chrome package...');
-    execSync('cd dist/chrome && zip -r ../opendia-chrome.zip .', { stdio: 'inherit' });
+    execSync('cd dist/chrome && zip -r ../dia-reactor-chrome.zip .', { stdio: 'inherit' });
     
     // Create Firefox package (using web-ext if available)
     console.log('Creating Firefox package...');
@@ -75,12 +70,12 @@ async function createPackages() {
     } catch (e) {
       // Fallback to zip if web-ext is not available
       console.log('⚠️ web-ext not available, using zip fallback');
-      execSync('cd dist/firefox && zip -r ../opendia-firefox.zip .', { stdio: 'inherit' });
+      execSync('cd dist/firefox && zip -r ../dia-reactor-firefox.zip .', { stdio: 'inherit' });
     }
     
     console.log('📦 Distribution packages created:');
-    console.log('   Chrome: dist/opendia-chrome.zip');
-    console.log('   Firefox: dist/opendia-firefox.zip (or .xpi)');
+    console.log('   Chrome: dist/dia-reactor-chrome.zip');
+    console.log('   Firefox: dist/dia-reactor-firefox.zip (or .xpi)');
     
   } catch (error) {
     console.error('❌ Package creation failed:', error);

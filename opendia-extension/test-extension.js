@@ -140,8 +140,8 @@ function runAllTests() {
 
   console.log('🎉 All tests passed! Cross-browser extension is ready.');
   console.log('\n📦 Distribution packages:');
-  console.log('   Chrome: dist/opendia-chrome.zip');
-  console.log('   Firefox: dist/opendia-firefox.zip');
+  console.log('   Chrome: dist/dia-reactor-chrome.zip');
+  console.log('   Firefox: dist/dia-reactor-firefox.zip');
   console.log('\n🧪 Manual testing:');
   console.log('   1. Chrome: Load dist/chrome in chrome://extensions');
   console.log('   2. Firefox: Load dist/firefox in about:debugging');

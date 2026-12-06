@@ -1,4 +1,4 @@
-// Config tests: the OPENDIA_* environment fallbacks.
+// Config tests: the DIA_REACTOR_* environment fallbacks.
 //
 // The Claude Desktop DXT passes its user_config settings to the server as env
 // variables, so these are the only way those settings reach it. Flags must keep
@@ -10,9 +10,9 @@ const { SERVER, sleep, makeAsserter, startServer } = require('./test-helpers');
 
 const { assert, state } = makeAsserter();
 
-// Start from an env with no OPENDIA_* leaking in from the caller's shell.
+// Start from an env with no DIA_REACTOR_* leaking in from the caller's shell.
 const baseEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => !key.startsWith('OPENDIA_'))
+  Object.entries(process.env).filter(([key]) => !key.startsWith('DIA_REACTOR_'))
 );
 
 // Keeps ngrok off PATH so the tunnel path runs without opening a real tunnel.
@@ -64,7 +64,7 @@ function runSync(env) {
 
 async function run() {
   // --- Env ports are used when no flag is given ---
-  await withServer({ args: [], env: { OPENDIA_WS_PORT: '45561', OPENDIA_HTTP_PORT: '45562' } },
+  await withServer({ args: [], env: { DIA_REACTOR_WS_PORT: '45561', DIA_REACTOR_HTTP_PORT: '45562' } },
     async (srv) => {
       assert('env ports bind', srv.wsPort === 45561 && srv.httpPort === 45562,
         `ws=${srv.wsPort} http=${srv.httpPort}`);
@@ -76,7 +76,7 @@ async function run() {
   // --- Flags win over env ---
   await withServer({
     args: ['--ws-port=45563', '--http-port=45564'],
-    env: { OPENDIA_WS_PORT: '45561', OPENDIA_HTTP_PORT: '45562' },
+    env: { DIA_REACTOR_WS_PORT: '45561', DIA_REACTOR_HTTP_PORT: '45562' },
   }, async (srv) => {
     assert('--ws-port/--http-port override env', srv.wsPort === 45563 && srv.httpPort === 45564,
       `ws=${srv.wsPort} http=${srv.httpPort}`);
@@ -84,14 +84,14 @@ async function run() {
 
   await withServer({
     args: ['--port=45565'],
-    env: { OPENDIA_WS_PORT: '45561', OPENDIA_HTTP_PORT: '45562' },
+    env: { DIA_REACTOR_WS_PORT: '45561', DIA_REACTOR_HTTP_PORT: '45562' },
   }, async (srv) => {
     assert('--port overrides both env ports (http = port+1)',
       srv.wsPort === 45565 && srv.httpPort === 45566, `ws=${srv.wsPort} http=${srv.httpPort}`);
   });
 
   // --- Bad env ports fail with a usage error ---
-  for (const [name, value] of [['OPENDIA_WS_PORT', 'abc'], ['OPENDIA_HTTP_PORT', '70000']]) {
+  for (const [name, value] of [['DIA_REACTOR_WS_PORT', 'abc'], ['DIA_REACTOR_HTTP_PORT', '70000']]) {
     const res = runSync({ [name]: value });
     assert(`${name}=${value} exits non-zero`, res.status === 1, `status=${res.status}`);
     assert(`${name}=${value} names the bad value`,
@@ -101,20 +101,20 @@ async function run() {
   // --- Tunnel + token from env ---
   await withServer({
     args: ['--ws-port=45567', '--http-port=45568'],
-    env: { ...NO_NGROK, OPENDIA_ENABLE_TUNNEL: 'Yes', OPENDIA_TOKEN: 'env-token-123' },
+    env: { ...NO_NGROK, DIA_REACTOR_ENABLE_TUNNEL: 'Yes', DIA_REACTOR_TOKEN: 'env-token-123' },
   }, async (srv) => {
     await sleep(300);
     const out = srv.stderr();
-    assert('OPENDIA_ENABLE_TUNNEL=Yes starts the tunnel', out.includes('Starting automatic tunnel'));
-    assert('OPENDIA_TOKEN is the /sse token', out.includes('/sse token: env-token-123'));
+    assert('DIA_REACTOR_ENABLE_TUNNEL=Yes starts the tunnel', out.includes('Starting automatic tunnel'));
+    assert('DIA_REACTOR_TOKEN is the /sse token', out.includes('/sse token: env-token-123'));
     assert('/sse rejects a request without the token', await postStatus(srv.httpPort, '/sse') === 401);
   });
 
   await withServer({
     args: ['--ws-port=45567', '--http-port=45568', '--token=flag-token-456'],
-    env: { ...NO_NGROK, OPENDIA_ENABLE_TUNNEL: 'true', OPENDIA_TOKEN: 'env-token-123' },
+    env: { ...NO_NGROK, DIA_REACTOR_ENABLE_TUNNEL: 'true', DIA_REACTOR_TOKEN: 'env-token-123' },
   }, async (srv) => {
-    assert('--token overrides OPENDIA_TOKEN', srv.stderr().includes('/sse token: flag-token-456'));
+    assert('--token overrides DIA_REACTOR_TOKEN', srv.stderr().includes('/sse token: flag-token-456'));
   });
 
   // A blank optional DXT field arrives as "" or as the raw placeholder; either
@@ -122,20 +122,20 @@ async function run() {
   for (const blank of ['', '${user_config.auth_token}']) {
     await withServer({
       args: ['--ws-port=45567', '--http-port=45568'],
-      env: { ...NO_NGROK, OPENDIA_ENABLE_TUNNEL: '1', OPENDIA_TOKEN: blank },
+      env: { ...NO_NGROK, DIA_REACTOR_ENABLE_TUNNEL: '1', DIA_REACTOR_TOKEN: blank },
     }, async (srv) => {
       const token = srv.stderr().match(/\/sse token: (\S+)/)?.[1];
-      assert(`OPENDIA_TOKEN=${JSON.stringify(blank)} counts as unset`,
+      assert(`DIA_REACTOR_TOKEN=${JSON.stringify(blank)} counts as unset`,
         /^[0-9a-f]{48}$/.test(token || ''), `token=${token}`);
     });
   }
 
   await withServer({
     args: ['--ws-port=45567', '--http-port=45568'],
-    env: { ...NO_NGROK, OPENDIA_ENABLE_TUNNEL: 'false', OPENDIA_TOKEN: 'env-token-123' },
+    env: { ...NO_NGROK, DIA_REACTOR_ENABLE_TUNNEL: 'false', DIA_REACTOR_TOKEN: 'env-token-123' },
   }, async (srv) => {
     const out = srv.stderr();
-    assert('OPENDIA_ENABLE_TUNNEL=false stays local',
+    assert('DIA_REACTOR_ENABLE_TUNNEL=false stays local',
       out.includes('LOCAL MODE') && !out.includes('Starting automatic tunnel'));
     assert('no token required locally', !out.includes('/sse token:'));
   });

@@ -89,7 +89,7 @@ class ConnectionManager {
       const onOpen = () => { cleanup(); resolve(); };
       const onFail = () => {
         cleanup();
-        reject(new Error(`Could not reach the OpenDia server at ${MCP_SERVER_URL}`));
+        reject(new Error(`Could not reach the dia-reactor server at ${MCP_SERVER_URL}`));
       };
       const timer = setTimeout(() => {
         cleanup();
@@ -216,7 +216,7 @@ class ConnectionManager {
           return portInfo;
         }
       } catch (error) {
-        // Port not available or not OpenDia server, continue searching
+        // Port not available or not a dia-reactor server, continue searching
       }
     }
     
@@ -351,7 +351,7 @@ async function ensureContentScriptReady(tabId, retries = 3) {
             // Firefox MV2 - check if already injected first
             try {
               const result = await browser.tabs.executeScript(tabId, {
-                code: 'typeof window.OpenDiaContentScriptLoaded !== "undefined"'
+                code: 'typeof window.DiaReactorContentScriptLoaded !== "undefined"'
               });
               
               if (result && result[0]) {
@@ -1064,7 +1064,7 @@ async function handleMCPRequest(message) {
     // Safety Mode check: Block write/edit tools if safety mode is enabled
     if (safetyModeEnabled && WRITE_EDIT_TOOLS.includes(method)) {
       const targetInfo = params.tab_id ? `tab ${params.tab_id}` : 'the current page';
-      throw new Error(`🛡️ Safety Mode is enabled. This tool (${method}) is blocked to prevent modifications to ${targetInfo}. To disable Safety Mode, open the OpenDia extension popup and toggle off "Safety Mode".`);
+      throw new Error(`🛡️ Safety Mode is enabled. This tool (${method}) is blocked to prevent modifications to ${targetInfo}. To disable Safety Mode, open the dia-reactor extension popup and toggle off "Safety Mode".`);
     }
 
     let result;

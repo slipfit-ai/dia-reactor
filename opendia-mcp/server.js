@@ -34,7 +34,7 @@ function usageError(message) {
 
 // Environment fallbacks for hosts that configure the server through env rather
 // than argv: the Claude Desktop DXT maps its user_config settings onto these
-// OPENDIA_* variables. A flag on the command line always wins over the env.
+// DIA_REACTOR_* variables. A flag on the command line always wins over the env.
 //
 // Unlike an empty flag, an empty variable means "not set": an optional DXT
 // field the user left blank arrives as "", and some hosts pass the raw
@@ -53,7 +53,7 @@ function envFlag(name) {
 }
 
 const enableTunnel = args.includes('--tunnel') || args.includes('--auto-tunnel') ||
-  envFlag('OPENDIA_ENABLE_TUNNEL');
+  envFlag('DIA_REACTOR_ENABLE_TUNNEL');
 
 // Returns the text after `=`, or null when the flag is absent. An empty value
 // (`--token=`) is a usage error, not an empty string: treating it as falsy is
@@ -96,7 +96,7 @@ function isLoopbackHost(host) {
 // Once the MCP surface is reachable beyond this machine — widened bind or an
 // ngrok tunnel — loopback stops being the boundary and callers must present a
 // token. Locally it stays off so existing setups keep working untouched.
-const explicitToken = argValue('--token') ?? envValue('OPENDIA_TOKEN');
+const explicitToken = argValue('--token') ?? envValue('DIA_REACTOR_TOKEN');
 const requiresToken = enableTunnel || !isLoopbackHost(HTTP_HOST);
 const AUTH_TOKEN = requiresToken
   ? (explicitToken ?? crypto.randomBytes(24).toString('hex'))
@@ -110,8 +110,8 @@ const SERVER_VERSION = '1.1.4';
 const wsPortArg = portValue('--ws-port');
 const httpPortArg = portValue('--http-port');
 const portArg = portValue('--port');
-const wsPortEnv = envPortValue('OPENDIA_WS_PORT');
-const httpPortEnv = envPortValue('OPENDIA_HTTP_PORT');
+const wsPortEnv = envPortValue('DIA_REACTOR_WS_PORT');
+const httpPortEnv = envPortValue('DIA_REACTOR_HTTP_PORT');
 const WS_PORT = wsPortArg ?? portArg ?? wsPortEnv ?? 5555;
 const HTTP_PORT = httpPortArg ?? (portArg !== null ? portArg + 1 : httpPortEnv ?? 5556);
 if (HTTP_PORT > 65535) {
@@ -146,7 +146,7 @@ async function assertPortFree(port, host, portName) {
   if (!(await checkPortInUse(port, host))) return;
   const owner = await portOwner(port);
   console.error(`❌ ${portName} port ${port} is already in use${owner ? ` by ${owner}` : ''}.`);
-  console.error('   If that is another dia-reactor or OpenDia server, use it or stop it first.');
+  console.error('   If that is another dia-reactor server, use it or stop it first.');
   console.error('   Otherwise pick other ports with --port=<n> (uses n and n+1).');
   process.exit(1);
 }
@@ -286,7 +286,7 @@ async function handleMCPRequest(request) {
             tools: { listChanged: true },
           },
           serverInfo: {
-            name: "browser-mcp-server",
+            name: "dia-reactor",
             version: SERVER_VERSION,
           },
           instructions:
@@ -1675,7 +1675,7 @@ app.route('/sse')
     res.write(`data: ${JSON.stringify({
       type: 'connection',
       status: 'connected',
-      server: 'OpenDia MCP Server',
+      server: 'dia-reactor',
       version: SERVER_VERSION
     })}\n\n`);
 
@@ -1882,13 +1882,13 @@ async function startServer() {
       
       if (tunnelUrl) {
         console.error('');
-        console.error('🎉 OPENDIA READY!');
+        console.error('🎉 DIA-REACTOR READY!');
         console.error('📋 Copy this URL for online AI services:');
         console.error(`🔗 ${tunnelUrl}/sse`);
         console.error('');
         console.error('🔑 This URL is public — the tunnel requires a token:');
         console.error(`   Authorization: Bearer ${AUTH_TOKEN}`);
-        console.error('   Reuse a fixed one across restarts with --token=<value> or OPENDIA_TOKEN');
+        console.error('   Reuse a fixed one across restarts with --token=<value> or DIA_REACTOR_TOKEN');
         console.error('');
         console.error('💡 ChatGPT: Settings → Connectors → Custom Connector');
         console.error('💡 Claude Web: Add as external MCP server (if supported)');
@@ -1936,9 +1936,9 @@ async function startServer() {
   console.error('');
   console.error('🔧 Port Configuration:');
   console.error(`   Current: WebSocket=${WS_PORT}, HTTP=${HTTP_PORT}`);
-  console.error('   Custom: npx opendia --ws-port=6000 --http-port=6001');
-  console.error('   Or: npx opendia --port=6000 (uses 6000 and 6001)');
-  console.error('   Env: OPENDIA_WS_PORT / OPENDIA_HTTP_PORT (flags take precedence)');
+  console.error('   Custom: dia-reactor --ws-port=6000 --http-port=6001');
+  console.error('   Or: dia-reactor --port=6000 (uses 6000 and 6001)');
+  console.error('   Env: DIA_REACTOR_WS_PORT / DIA_REACTOR_HTTP_PORT (flags take precedence)');
   console.error('');
 }
 
@@ -1960,6 +1960,6 @@ process.on('SIGINT', async () => {
 // Start the server. Without the catch, a throw in port resolution or tunnel
 // setup surfaces as an unhandled rejection instead of a readable message.
 startServer().catch((error) => {
-  console.error('❌ Failed to start OpenDia:', error.message);
+  console.error('❌ Failed to start dia-reactor:', error.message);
   process.exit(1);
 });

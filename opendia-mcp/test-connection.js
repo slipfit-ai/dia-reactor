@@ -28,7 +28,7 @@ function loadBackground(wsPort, httpPort,
   const answerPort = storage.customHttpPort ?? 5556;
   const manifest = serviceWorker
     ? { manifest_version: 3 }
-    : { manifest_version: 2, applications: { gecko: { id: 'opendia@test' } } };
+    : { manifest_version: 2, applications: { gecko: { id: 'dia-reactor@test' } } };
   const sandbox = {
     console: { log: () => {}, error: () => {}, warn: () => {} },
     setTimeout, clearTimeout, setInterval, clearInterval,

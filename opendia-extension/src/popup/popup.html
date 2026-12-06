@@ -2,7 +2,7 @@
 <html>
   <head>
     <meta charset="UTF-8">
-    <title>OpenDia</title>
+    <title>dia-reactor</title>
     <style>
       :root {
         --primary-color: #2563eb;
@@ -52,31 +52,11 @@
         width: 32px;
         height: 32px;
         margin-right: 12px;
-        background: linear-gradient(135deg, #0081F7, #FF75CA);
-        border-radius: 50%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: white;
-        font-weight: bold;
-        box-shadow: 0 2px 8px rgba(0, 129, 247, 0.3);
-        overflow: hidden;
-        position: relative;
       }
-      
-      .logo video {
+
+      .logo img {
         width: 100%;
         height: 100%;
-        object-fit: cover;
-        position: absolute;
-        top: 0;
-        left: 0;
-        border-radius: 50%;
-      }
-      
-      .logo span {
-        position: relative;
-        z-index: 1;
       }
 
       h2 {
@@ -336,12 +316,9 @@
   <body>
     <div class="header">
       <div class="logo">
-        <video autoplay loop muted playsinline>
-          <source src="../../logo.mp4" type="video/mp4">
-          <span>OD</span>
-        </video>
+        <img src="../../icons/icon-128.png" alt="">
       </div>
-      <h2>OpenDia</h2>
+      <h2>dia-reactor</h2>
     </div>
 
     <div class="status">
@@ -349,9 +326,8 @@
       <span id="statusText" class="tooltip">
         Checking connection...
         <span class="tooltip-content">
-          Start server with: npx opendia
-          Auto-discovery will find the correct ports.
-          Existing processes are automatically terminated on startup
+          The dia-reactor server isn't running. It normally starts at login;
+          to set it up, run: node server.js install
         </span>
       </span>
     </div>

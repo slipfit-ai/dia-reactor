@@ -1,10 +1,10 @@
 {
-  "name": "opendia",
+  "name": "dia-reactor",
   "version": "1.1.4",
-  "description": "🎯 OpenDia - The open alternative to Dia. Connect your browser to AI models with anti-detection bypass for Twitter/X, LinkedIn, Facebook",
+  "description": "Lets your AI app read and drive the Dia browser",
   "main": "server.js",
   "bin": {
-    "opendia": "./server.js"
+    "dia-reactor": "./server.js"
   },
   "scripts": {
     "start": "node server.js",
@@ -28,16 +28,8 @@
     "facebook",
     "anti-detection"
   ],
-  "author": "Aeon Inc",
+  "author": "SLIPFIT AI, LLC",
   "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/aeonfun/opendia.git"
-  },
-  "homepage": "https://github.com/aeonfun/opendia",
-  "bugs": {
-    "url": "https://github.com/aeonfun/opendia/issues"
-  },
   "dependencies": {
     "cors": "^2.8.5",
     "express": "^5.2.1",

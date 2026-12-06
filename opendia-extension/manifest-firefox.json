@@ -1,11 +1,11 @@
 {
   "manifest_version": 2,
-  "name": "OpenDia",
+  "name": "dia-reactor",
   "version": "1.1.1",
-  "description": "Connect your browser to AI models",
+  "description": "Lets your AI app read and drive Dia",
   "applications": {
     "gecko": {
-      "id": "opendia@aaronjmars.com",
+      "id": "dia-reactor@slipfit.ai",
       "strict_min_version": "109.0"
     }
   },
@@ -32,7 +32,7 @@
   },
   "browser_action": {
     "default_popup": "src/popup/popup.html",
-    "default_title": "OpenDia"
+    "default_title": "dia-reactor"
   },
   "content_scripts": [
     {

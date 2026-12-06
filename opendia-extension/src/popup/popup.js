@@ -1,4 +1,4 @@
-// OpenDia Popup
+// dia-reactor popup
 // Import WebExtension polyfill for cross-browser compatibility
 if (typeof browser === 'undefined' && typeof chrome !== 'undefined') {
   globalThis.browser = chrome;
@@ -96,7 +96,7 @@ function updateStatus(connected) {
   } else {
     statusIndicator.className = "status-indicator disconnected";
     statusText.innerHTML = `Disconnected from MCP server
-      <span class="tooltip-content">Start server with: npx opendia. Auto-discovery will find the correct ports. Existing processes are automatically terminated on startup</span>`;
+      <span class="tooltip-content">The dia-reactor server isn't running. It normally starts at login; to set it up, run: node server.js install</span>`;
   }
 }
 

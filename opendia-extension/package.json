@@ -1,5 +1,5 @@
 {
-  "name": "opendia-extension",
+  "name": "dia-reactor-extension",
   "version": "1.1.1",
   "description": "Connect your browser to AI models",
   "scripts": {
@@ -8,7 +8,7 @@
     "build:firefox": "node build.js firefox",
     "dev:chrome": "npm run build:chrome && echo 'Load dist/chrome in Chrome'",
     "dev:firefox": "npm run build:firefox && web-ext run --source-dir=dist/firefox",
-    "package:chrome": "npm run build:chrome && cd dist/chrome && zip -r ../opendia-chrome.zip .",
+    "package:chrome": "npm run build:chrome && cd dist/chrome && zip -r ../dia-reactor-chrome.zip .",
     "package:firefox": "npm run build:firefox && cd dist/firefox && web-ext build --overwrite-dest"
   },
   "keywords": [
@@ -16,7 +16,7 @@
     "mcp",
     "browser-automation"
   ],
-  "author": "Aeon Inc",
+  "author": "SLIPFIT AI, LLC",
   "license": "MIT",
   "dependencies": {
     "webextension-polyfill": "^0.12.0"
