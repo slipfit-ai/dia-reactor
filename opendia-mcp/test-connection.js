@@ -22,9 +22,10 @@ const { assert, state } = makeAsserter();
 // Loads the real background.js under stubbed extension globals. `storage` seeds
 // browser.storage.local and `probed` collects every URL discovery fetches.
 // `serviceWorker` simulates Chrome MV3 instead: importScripts defined, plus
-// storage.session and alarms, which `session` and `alarms` expose to the test.
+// storage.session, alarms and action, which `session`, `alarms` and `icons`
+// (every toolbar icon set, in order) expose to the test.
 function loadBackground(wsPort, httpPort,
-  { storage = {}, probed = [], serviceWorker = false, session = {}, alarms = [] } = {}) {
+  { storage = {}, probed = [], serviceWorker = false, session = {}, alarms = [], icons = [] } = {}) {
   const answerPort = storage.customHttpPort ?? 5556;
   const manifest = serviceWorker
     ? { manifest_version: 3 }
@@ -70,6 +71,9 @@ function loadBackground(wsPort, httpPort,
       create: (name, info) => alarms.push({ name, ...info }),
       onAlarm: { addListener: () => {} },
     };
+    sandbox.browser.action = {
+      setIcon: async ({ path }) => { icons.push(path[16]); },
+    };
   }
 
   const ctx = vm.createContext(sandbox);
@@ -89,7 +93,9 @@ async function run() {
     // --- Chrome MV3 service worker: stays alive, and stands down when replaced ---
     const session = {};
     const alarms = [];
-    const cmSW = loadBackground(wsPort, httpPort, { serviceWorker: true, session, alarms });
+    const icons = [];
+    const lastIcon = () => icons[icons.length - 1] ?? '';
+    const cmSW = loadBackground(wsPort, httpPort, { serviceWorker: true, session, alarms, icons });
     assert('simulating a Chrome MV3 service worker', cmSW.isServiceWorker === true && !cmSW.isFirefox);
     assert('reconnect alarm created at the 30s minimum',
       alarms.length === 1 && alarms[0].periodInMinutes === 0.5, JSON.stringify(alarms));
@@ -97,6 +103,7 @@ async function run() {
     await sleep(400);
     assert('worker connected', cmSW.mcpSocket?.readyState === WebSocket.OPEN);
     assert('worker sends a heartbeat (keeps the worker alive)', cmSW.heartbeatInterval !== null);
+    assert('connected: plain toolbar icon', lastIcon() === '/icons/icon-16.png', lastIcon());
 
     const cm = loadBackground(wsPort, httpPort);
     assert('background.js loaded, ConnectionManager present', !!cm);
@@ -110,6 +117,8 @@ async function run() {
     assert('replaced worker stood down', session.stoodDown === true, JSON.stringify(session));
     assert('replaced worker does not reconnect', cmSW.reconnectTimer === null,
       cmSW.reconnectTimer === null ? '' : 'ARMED');
+    assert('replaced: toolbar icon shows the ❌ badge',
+      lastIcon() === '/icons/icon-disconnected-16.png', lastIcon());
     const socketA = cm.mcpSocket;
     assert('connected, socket A open', socketA && socketA.readyState === WebSocket.OPEN);
     assert('heartbeat installed', cm.heartbeatInterval !== null);
@@ -148,6 +157,8 @@ async function run() {
     cmSW.mcpSocket = null;
     try { await cmSW.createConnection(); } catch { /* expected */ }
     assert('worker schedules a retry after a failed connect', cmSW.reconnectTimer !== null);
+    assert('server down: toolbar icon shows the ❌ badge',
+      lastIcon() === '/icons/icon-disconnected-16.png', lastIcon());
     cmSW.clearReconnectTimer();
     cmSW.reconnectAttempts = 50;
     cmSW.scheduleReconnect();

@@ -61,6 +61,21 @@ function setStoodDown(value) {
   browser.storage.session?.set({ [STOOD_DOWN_KEY]: value });
 }
 
+// Toolbar icon: the plain mark while connected, a red ❌ badge otherwise.
+const TOOLBAR_ICONS = {
+  connected: { 16: '/icons/icon-16.png', 32: '/icons/icon-32.png' },
+  disconnected: { 16: '/icons/icon-disconnected-16.png', 32: '/icons/icon-disconnected-32.png' },
+};
+
+function showConnected(connected) {
+  const action = browser.action || browser.browserAction;
+  if (!action) return;
+  const path = connected ? TOOLBAR_ICONS.connected : TOOLBAR_ICONS.disconnected;
+  Promise.resolve(action.setIcon({ path })).catch((error) => {
+    console.log('Could not update the toolbar icon:', error?.message);
+  });
+}
+
 // Cross-browser WebSocket connection manager
 class ConnectionManager {
   constructor() {
@@ -137,6 +152,7 @@ class ConnectionManager {
       socket.onopen = () => {
         if (this.mcpSocket !== socket) return;
         console.log('✅ Connected to MCP server');
+        showConnected(true);
         this.clearReconnectTimer();
         this.reconnectAttempts = 0; // Reset attempts on successful connection
 
@@ -163,6 +179,7 @@ class ConnectionManager {
         if (this.mcpSocket !== socket) return;
         console.log(`❌ Disconnected from MCP server (code: ${event.code}, reason: ${event.reason})`);
         this.clearHeartbeat(); // Clear heartbeat on disconnect
+        showConnected(false);
 
         if (event.code === REPLACED_CLOSE_CODE) {
           console.log('⏸️ Another browser profile took the connection; standing down until Reconnect');
@@ -187,6 +204,7 @@ class ConnectionManager {
 
     } catch (error) {
       console.error('Connection failed:', error);
+      showConnected(false);
       this.scheduleReconnect();
       // Rethrow so ensureConnection() fails before handleMCPRequest runs the
       // tool. Swallowing here meant tab_close/element_click still executed
@@ -2016,7 +2034,11 @@ function getSelectionFunction() {
 
 // Connects unless already connected or another profile holds the slot.
 async function autoConnect() {
-  if (connectionManager.getStatus().connected || await isStoodDown()) return;
+  if (connectionManager.getStatus().connected) return;
+  if (await isStoodDown()) {
+    showConnected(false);
+    return;
+  }
   connectionManager.connect().catch((error) => {
     console.log('Automatic connection attempt failed:', error.message);
   });
