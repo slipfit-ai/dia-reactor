@@ -1718,7 +1718,7 @@ app.route('/sse')
 
 // Read from stdin
 let inputBuffer = "";
-if (!sseOnly) {
+function startStdio() {
   process.stdin.on("data", async (chunk) => {
     inputBuffer += chunk.toString();
 
@@ -1782,6 +1782,17 @@ app.get('/ports', (req, res) => {
 async function startServer() {
   console.error("🚀 Enhanced Browser MCP Server with Anti-Detection Features");
   console.error(`📊 Default ports: WebSocket=${WS_PORT}, HTTP=${HTTP_PORT}`);
+
+  // A stdio client shares an already-running server rather than starting a
+  // second one; with none running, this process serves stdio itself.
+  if (!sseOnly) {
+    const forwarder = require('./forward.js');
+    if (await forwarder.isSharedServerRunning(HTTP_PORT)) {
+      forwarder.run(HTTP_PORT);
+      return;
+    }
+    startStdio();
+  }
   
   await assertPortFree(WS_PORT, '127.0.0.1', 'WebSocket');
   await assertPortFree(HTTP_PORT, HTTP_HOST, 'HTTP');

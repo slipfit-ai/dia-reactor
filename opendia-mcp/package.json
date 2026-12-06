@@ -49,6 +49,7 @@
   "files": [
     "server.js",
     "README.md",
-    "install.js"
+    "install.js",
+    "forward.js"
   ]
 }
