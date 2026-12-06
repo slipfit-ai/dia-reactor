@@ -48,6 +48,7 @@
   },
   "files": [
     "server.js",
-    "README.md"
+    "README.md",
+    "install.js"
   ]
 }

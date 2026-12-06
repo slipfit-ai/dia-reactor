@@ -12,6 +12,12 @@ const { spawn } = require('child_process');
 
 // Command line argument parsing
 const args = process.argv.slice(2);
+
+// `install` / `uninstall` manage the launchd agent and exit; they never start a server.
+if (args[0] === 'install' || args[0] === 'uninstall') {
+  const node = args.find(arg => arg.startsWith('--node='))?.slice('--node='.length);
+  require('./install.js').run(args[0], __filename, node || undefined);
+}
 const sseOnly = args.includes('--sse-only');
 
 function usageError(message) {
