@@ -104,7 +104,7 @@ const AUTH_TOKEN = requiresToken
 
 // Kept in step with opendia-mcp/package.json by the release checklist.
 // package.json can't be required: the published package ships only server.js.
-const SERVER_VERSION = '1.1.4';
+const SERVER_VERSION = '0.1.0';
 
 // Default ports
 const wsPortArg = portValue('--ws-port');

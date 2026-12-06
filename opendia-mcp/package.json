@@ -1,6 +1,6 @@
 {
   "name": "dia-reactor",
-  "version": "1.1.4",
+  "version": "0.1.0",
   "description": "Lets your AI app read and drive the Dia browser",
   "main": "server.js",
   "bin": {
