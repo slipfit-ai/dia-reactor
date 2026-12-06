@@ -99,126 +99,43 @@ const httpPortArg = portValue('--http-port');
 const portArg = portValue('--port');
 const wsPortEnv = envPortValue('OPENDIA_WS_PORT');
 const httpPortEnv = envPortValue('OPENDIA_HTTP_PORT');
-let WS_PORT = wsPortArg ?? portArg ?? wsPortEnv ?? 5555;
-let HTTP_PORT = httpPortArg ?? (portArg !== null ? portArg + 1 : httpPortEnv ?? 5556);
+const WS_PORT = wsPortArg ?? portArg ?? wsPortEnv ?? 5555;
+const HTTP_PORT = httpPortArg ?? (portArg !== null ? portArg + 1 : httpPortEnv ?? 5556);
 if (HTTP_PORT > 65535) {
   usageError(`--port=${portArg} leaves no room for the HTTP port (${HTTP_PORT})`);
 }
+if (HTTP_PORT === WS_PORT) {
+  usageError(`WebSocket and HTTP ports must differ (both ${WS_PORT})`);
+}
 
-// Port conflict detection utilities
-async function checkPortInUse(port) {
+// A shared server keeps fixed ports: every client and the extension find it
+// there. So a busy port is an error to report, never a reason to kill the
+// owner or drift to another port.
+function checkPortInUse(port, host) {
   return new Promise((resolve) => {
     const server = net.createServer();
-    server.listen(port, () => {
-      server.once('close', () => resolve(false));
-      server.close();
-    });
-    server.on('error', () => resolve(true));
+    server.once('error', () => resolve(true));
+    server.listen(port, host, () => server.close(() => resolve(false)));
   });
 }
 
-async function checkIfOpenDiaProcess(port) {
+function portOwner(port) {
   return new Promise((resolve) => {
-    exec(`lsof -ti:${port}`, (error, stdout) => {
-      if (error || !stdout.trim()) {
-        resolve(false);
-        return;
-      }
-      
-      const pid = stdout.trim().split('\n')[0];
-      exec(`ps -p ${pid} -o command=`, (psError, psOutput) => {
-        resolve(!psError && (
-          psOutput.includes('opendia') || 
-          psOutput.includes('server.js') ||
-          psOutput.includes('node') && psOutput.includes('opendia')
-        ));
-      });
+    exec(`lsof -nP -iTCP:${port} -sTCP:LISTEN -Fpc`, (error, stdout) => {
+      const pid = stdout?.match(/^p(\d+)/m)?.[1];
+      const command = stdout?.match(/^c(.+)/m)?.[1];
+      resolve(error || !pid ? null : `${command} (PID ${pid})`);
     });
   });
 }
 
-async function findAvailablePort(startPort) {
-  let port = startPort;
-  while (await checkPortInUse(port)) {
-    port++;
-    if (port > startPort + 100) { // Safety limit
-      throw new Error(`Could not find available port after checking ${port - startPort} ports`);
-    }
-  }
-  return port;
-}
-
-async function killExistingOpenDia(port) {
-  return new Promise((resolve) => {
-    exec(`lsof -ti:${port}`, async (error, stdout) => {
-      if (error || !stdout.trim()) {
-        resolve(false);
-        return;
-      }
-      
-      const pids = stdout.trim().split('\n');
-      let killedAny = false;
-      
-      for (const pid of pids) {
-        const isOpenDia = await checkIfOpenDiaProcess(port);
-        if (isOpenDia) {
-          exec(`kill ${pid}`, (killError) => {
-            if (!killError) {
-              console.error(`🔧 Killed existing OpenDia process (PID: ${pid})`);
-              killedAny = true;
-            }
-          });
-        }
-      }
-      
-      // Wait a moment for processes to fully exit
-      setTimeout(() => resolve(killedAny), 1000);
-    });
-  });
-}
-
-async function handlePortConflict(port, portName) {
-  const isInUse = await checkPortInUse(port);
-  
-  if (!isInUse) {
-    return port; // Port is free, use it
-  }
-  
-  // Port is busy - give user options
-  console.error(`⚠️  ${portName} port ${port} is already in use`);
-  
-  // Check if it's likely another OpenDia instance
-  const isOpenDia = await checkIfOpenDiaProcess(port);
-  
-  if (isOpenDia) {
-    console.error(`🔍 Detected existing OpenDia instance on port ${port} (this should not happen after cleanup)`);
-    console.error(`⚠️  Attempting to kill remaining process...`);
-    await killExistingOpenDia(port);
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    
-    // Check if port is now free
-    const stillInUse = await checkPortInUse(port);
-    if (!stillInUse) {
-      console.error(`✅ Port ${port} is now available`);
-      return port;
-    }
-    
-    // If still in use, find alternative port
-    const altPort = await findAvailablePort(port + 1);
-    console.error(`🔄 Port ${port} still busy, using port ${altPort}`);
-    if (portName === 'WebSocket') {
-      console.error(`💡 Update Chrome/Firefox extension to: ws://localhost:${altPort}`);
-    }
-    return altPort;
-  } else {
-    // Something else is using the port - auto-increment
-    const altPort = await findAvailablePort(port + 1);
-    console.error(`🔄 ${portName} port ${port} busy (non-OpenDia), using port ${altPort}`);
-    if (portName === 'WebSocket') {
-      console.error(`💡 Update Chrome/Firefox extension to: ws://localhost:${altPort}`);
-    }
-    return altPort;
-  }
+async function assertPortFree(port, host, portName) {
+  if (!(await checkPortInUse(port, host))) return;
+  const owner = await portOwner(port);
+  console.error(`❌ ${portName} port ${port} is already in use${owner ? ` by ${owner}` : ''}.`);
+  console.error('   If that is another dia-reactor or OpenDia server, use it or stop it first.');
+  console.error('   Otherwise pick other ports with --port=<n> (uses n and n+1).');
+  process.exit(1);
 }
 
 // Express app setup
@@ -1860,29 +1777,9 @@ async function startServer() {
   console.error("🚀 Enhanced Browser MCP Server with Anti-Detection Features");
   console.error(`📊 Default ports: WebSocket=${WS_PORT}, HTTP=${HTTP_PORT}`);
   
-  // Always kill existing OpenDia processes on startup
-  console.error('🔧 Checking for existing OpenDia processes...');
-  const wsKilled = await killExistingOpenDia(WS_PORT);
-  const httpKilled = await killExistingOpenDia(HTTP_PORT);
-  
-  if (wsKilled || httpKilled) {
-    console.error('✅ Existing processes terminated');
-    // Wait for ports to be fully released
-    await new Promise(resolve => setTimeout(resolve, 2000));
-  } else {
-    console.error('ℹ️  No existing OpenDia processes found');
-  }
-  
-  // Resolve port conflicts
-  WS_PORT = await handlePortConflict(WS_PORT, 'WebSocket');
-  HTTP_PORT = await handlePortConflict(HTTP_PORT, 'HTTP');
-  
-  // Ensure HTTP port doesn't conflict with resolved WebSocket port
-  if (HTTP_PORT === WS_PORT) {
-    HTTP_PORT = await findAvailablePort(WS_PORT + 1);
-    console.error(`🔄 HTTP port adjusted to ${HTTP_PORT} to avoid WebSocket conflict`);
-  }
-  
+  await assertPortFree(WS_PORT, '127.0.0.1', 'WebSocket');
+  await assertPortFree(HTTP_PORT, HTTP_HOST, 'HTTP');
+
   // Initialize WebSocket server after port resolution.
   // Bound to loopback: this socket is the browser-automation control channel, and
   // whoever holds it becomes chromeExtensionSocket (see setupWebSocketHandlers).
@@ -2017,7 +1914,6 @@ async function startServer() {
   console.error('   Custom: npx opendia --ws-port=6000 --http-port=6001');
   console.error('   Or: npx opendia --port=6000 (uses 6000 and 6001)');
   console.error('   Env: OPENDIA_WS_PORT / OPENDIA_HTTP_PORT (flags take precedence)');
-  console.error('   Note: Existing processes are automatically terminated');
   console.error('');
 }
 
