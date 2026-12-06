@@ -20,6 +20,13 @@ if (args[0] === 'install' || args[0] === 'uninstall') {
 }
 const sseOnly = args.includes('--sse-only');
 
+// Prefix every log line with an ISO time, so the log can show when the
+// extension connected and dropped (and how long it sat idle before).
+for (const method of ['log', 'error', 'warn']) {
+  const write = console[method].bind(console);
+  console[method] = (...parts) => write(new Date().toISOString(), ...parts);
+}
+
 function usageError(message) {
   console.error(`❌ ${message}`);
   process.exit(1);
@@ -1612,14 +1619,14 @@ function setupWebSocketHandlers() {
       }
     });
 
-    ws.on("close", () => {
+    ws.on("close", (code, reason) => {
       clearInterval(pingInterval);
       // Only clear tracked state if THIS socket is still the active one.
       // Without this guard, a stale close event from a previous connection
       // can null out a freshly reconnected extension and make the server
       // falsely report "extension not connected" until the user restarts.
       if (chromeExtensionSocket === ws) {
-        console.error("Browser Extension disconnected");
+        console.error(`Browser Extension disconnected (code ${code}${reason?.length ? `, ${reason}` : ''})`);
         chromeExtensionSocket = null;
         availableTools = []; // Clear tools when extension disconnects
         notifyToolsListChanged();
