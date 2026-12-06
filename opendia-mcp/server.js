@@ -1570,7 +1570,8 @@ function setupWebSocketHandlers() {
     if (chromeExtensionSocket && chromeExtensionSocket !== ws) {
       console.error("Replacing existing Browser Extension connection");
       try {
-        chromeExtensionSocket.close();
+        // 4000 tells the extension it was replaced, so it doesn't reclaim the slot.
+        chromeExtensionSocket.close(4000, 'Replaced by a newer extension connection');
       } catch (e) {
         // ignore — socket may already be half-closed
       }

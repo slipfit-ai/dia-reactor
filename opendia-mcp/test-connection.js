@@ -21,9 +21,14 @@ const { assert, state } = makeAsserter();
 
 // Loads the real background.js under stubbed extension globals. `storage` seeds
 // browser.storage.local and `probed` collects every URL discovery fetches.
-function loadBackground(wsPort, httpPort, { storage = {}, probed = [] } = {}) {
+// `serviceWorker` simulates Chrome MV3 instead: importScripts defined, plus
+// storage.session and alarms, which `session` and `alarms` expose to the test.
+function loadBackground(wsPort, httpPort,
+  { storage = {}, probed = [], serviceWorker = false, session = {}, alarms = [] } = {}) {
   const answerPort = storage.customHttpPort ?? 5556;
-  const manifest = { manifest_version: 2, applications: { gecko: { id: 'opendia@test' } } };
+  const manifest = serviceWorker
+    ? { manifest_version: 3 }
+    : { manifest_version: 2, applications: { gecko: { id: 'opendia@test' } } };
   const sandbox = {
     console: { log: () => {}, error: () => {}, warn: () => {} },
     setTimeout, clearTimeout, setInterval, clearInterval,
@@ -55,6 +60,17 @@ function loadBackground(wsPort, httpPort, { storage = {}, probed = [] } = {}) {
     } },
     tabs: { query: async () => [], get: async () => ({}), sendMessage: () => {} },
   };
+  if (serviceWorker) {
+    sandbox.importScripts = () => {};
+    sandbox.browser.storage.session = {
+      get: async (key) => ({ [key]: session[key] }),
+      set: async (values) => { Object.assign(session, values); },
+    };
+    sandbox.browser.alarms = {
+      create: (name, info) => alarms.push({ name, ...info }),
+      onAlarm: { addListener: () => {} },
+    };
+  }
 
   const ctx = vm.createContext(sandbox);
   // Top-level const/let stay lexical in a vm script, so export what we drive.
@@ -70,14 +86,30 @@ async function run() {
   try {
     assert('server listening', wsPort > 0 && httpPort > 0, `ws=${wsPort} http=${httpPort}`);
 
+    // --- Chrome MV3 service worker: stays alive, and stands down when replaced ---
+    const session = {};
+    const alarms = [];
+    const cmSW = loadBackground(wsPort, httpPort, { serviceWorker: true, session, alarms });
+    assert('simulating a Chrome MV3 service worker', cmSW.isServiceWorker === true && !cmSW.isFirefox);
+    assert('reconnect alarm created at the 30s minimum',
+      alarms.length === 1 && alarms[0].periodInMinutes === 0.5, JSON.stringify(alarms));
+    await cmSW.connect();
+    await sleep(400);
+    assert('worker connected', cmSW.mcpSocket?.readyState === WebSocket.OPEN);
+    assert('worker sends a heartbeat (keeps the worker alive)', cmSW.heartbeatInterval !== null);
+
     const cm = loadBackground(wsPort, httpPort);
     assert('background.js loaded, ConnectionManager present', !!cm);
     assert('simulating Firefox MV2 (heartbeat path)',
       cm.isServiceWorker === false && !!cm.isFirefox);
 
     // --- A stale socket's events must not touch live connection state ---
+    // This connection also replaces the worker's, as a second profile would.
     await cm.connect();
     await sleep(400);
+    assert('replaced worker stood down', session.stoodDown === true, JSON.stringify(session));
+    assert('replaced worker does not reconnect', cmSW.reconnectTimer === null,
+      cmSW.reconnectTimer === null ? '' : 'ARMED');
     const socketA = cm.mcpSocket;
     assert('connected, socket A open', socketA && socketA.readyState === WebSocket.OPEN);
     assert('heartbeat installed', cm.heartbeatInterval !== null);
@@ -111,6 +143,16 @@ async function run() {
     await sleep(900);
     assert('a failed connect increments attempts exactly once', cm.reconnectAttempts === 1,
       `attempts=${cm.reconnectAttempts}; 2 means onerror and onclose are both counting`);
+
+    // --- The worker retries after a failure, with no attempt cap ---
+    cmSW.mcpSocket = null;
+    try { await cmSW.createConnection(); } catch { /* expected */ }
+    assert('worker schedules a retry after a failed connect', cmSW.reconnectTimer !== null);
+    cmSW.clearReconnectTimer();
+    cmSW.reconnectAttempts = 50;
+    cmSW.scheduleReconnect();
+    assert('retry still scheduled after 50 attempts', cmSW.reconnectTimer !== null);
+    cmSW.clearReconnectTimer();
 
     // --- Reconnect must be one-shot, not fixed-rate ---
     cm.clearReconnectTimer();

@@ -42,6 +42,25 @@ async function getCustomHttpPort() {
   }
 }
 
+// Close code the server uses when a newer extension connection (another
+// browser profile) takes its single extension slot. Must match server.js.
+const REPLACED_CLOSE_CODE = 4000;
+
+// Set after a REPLACED_CLOSE_CODE close, so this profile stops reclaiming the
+// slot and the two profiles don't take it from each other in a loop. Kept in
+// storage.session so a restarted worker remembers it; Reconnect clears it.
+const STOOD_DOWN_KEY = 'stoodDown';
+
+async function isStoodDown() {
+  if (!browser.storage.session) return false;
+  const result = await browser.storage.session.get(STOOD_DOWN_KEY);
+  return result?.[STOOD_DOWN_KEY] === true;
+}
+
+function setStoodDown(value) {
+  browser.storage.session?.set({ [STOOD_DOWN_KEY]: value });
+}
+
 // Cross-browser WebSocket connection manager
 class ConnectionManager {
   constructor() {
@@ -49,6 +68,7 @@ class ConnectionManager {
     this.reconnectTimer = null;
     this.reconnectAttempts = 0;
     this.heartbeatInterval = null;
+    this.pendingConnect = null;
     this.isServiceWorker = browserInfo.isServiceWorker;
     this.isFirefox = browserInfo.isFirefox;
   }
@@ -84,10 +104,16 @@ class ConnectionManager {
 
   // Reuse a live socket: reconnecting per operation replaced the socket the
   // request arrived on, so the reply was written to a CONNECTING socket.
+  // Concurrent callers (reconnect timer, alarm, popup) share one attempt, so a
+  // second caller can't open a socket that orphans the first.
   async connect() {
-    if (!this.mcpSocket || this.mcpSocket.readyState !== WebSocket.OPEN) {
-      await this.createConnection();
+    if (this.mcpSocket?.readyState === WebSocket.OPEN) return;
+    if (!this.pendingConnect) {
+      this.pendingConnect = this.createConnection().finally(() => {
+        this.pendingConnect = null;
+      });
     }
+    return this.pendingConnect;
   }
 
   async createConnection() {
@@ -122,10 +148,9 @@ class ConnectionManager {
           tools: tools
         }));
 
-        // Setup heartbeat for persistent connections
-        if (!this.isServiceWorker) {
-          this.setupHeartbeat();
-        }
+        // Also in an MV3 service worker: Chrome ends a worker after 30s
+        // without events, and WebSocket messages count as events (Chrome 116+).
+        this.setupHeartbeat();
       };
 
       socket.onmessage = async (event) => {
@@ -138,20 +163,17 @@ class ConnectionManager {
         if (this.mcpSocket !== socket) return;
         console.log(`❌ Disconnected from MCP server (code: ${event.code}, reason: ${event.reason})`);
         this.clearHeartbeat(); // Clear heartbeat on disconnect
-        this.reconnectAttempts++;
 
-        // Check if this was a normal closure or abnormal
-        if (event.code !== 1000 && event.code !== 1001) {
-          console.log('🔄 Abnormal WebSocket closure, will attempt reconnection');
-
-          if (!this.isServiceWorker) {
-            // Firefox: Attempt to reconnect
-            this.scheduleReconnect();
-          }
-          // Chrome: Will reconnect on next message
-        } else {
-          console.log('🔄 Normal WebSocket closure');
+        if (event.code === REPLACED_CLOSE_CODE) {
+          console.log('⏸️ Another browser profile took the connection; standing down until Reconnect');
+          setStoodDown(true);
+          return;
         }
+
+        // Any other close (server restart, worker shutdown) retries. Waiting
+        // for "the next message" never worked: it would arrive on this socket.
+        this.reconnectAttempts++;
+        this.scheduleReconnect();
       };
 
       // No attempt counting here: onclose always follows onerror for a failed
@@ -165,9 +187,7 @@ class ConnectionManager {
 
     } catch (error) {
       console.error('Connection failed:', error);
-      if (!this.isServiceWorker) {
-        this.scheduleReconnect();
-      }
+      this.scheduleReconnect();
       // Rethrow so ensureConnection() fails before handleMCPRequest runs the
       // tool. Swallowing here meant tab_close/element_click still executed
       // against the browser while the reply was dropped, and the model saw
@@ -205,7 +225,6 @@ class ConnectionManager {
   }
 
   setupHeartbeat() {
-    // Only maintain heartbeat in persistent background pages
     this.clearHeartbeat();
     this.heartbeatInterval = setInterval(() => {
       if (this.mcpSocket?.readyState === WebSocket.OPEN) {
@@ -216,7 +235,7 @@ class ConnectionManager {
         // here is expected and must not become an unhandled rejection.
         this.connect().catch(() => {});
       }
-    }, 15000); // More frequent heartbeat for better reliability
+    }, 20000); // Under Chrome's 30s idle limit for extension service workers
   }
 
   clearHeartbeat() {
@@ -233,11 +252,8 @@ class ConnectionManager {
   scheduleReconnect() {
     this.clearReconnectTimer();
 
-    if (this.reconnectAttempts >= 10) {
-      console.log('❌ Maximum reconnection attempts reached');
-      return;
-    }
-
+    // No attempt cap: the server may be down for any length of time (a reboot,
+    // an upgrade), and the extension should be back as soon as it is.
     // Exponential backoff for reconnection attempts
     const backoffTime = Math.min(5000 * Math.pow(2, this.reconnectAttempts), 30000);
     console.log(`🔄 Scheduling reconnection in ${backoffTime}ms (attempt ${this.reconnectAttempts})`);
@@ -1998,12 +2014,26 @@ function getSelectionFunction() {
   };
 }
 
-// Initialize connection when extension loads (with delay for server startup)
-setTimeout(() => {
+// Connects unless already connected or another profile holds the slot.
+async function autoConnect() {
+  if (connectionManager.getStatus().connected || await isStoodDown()) return;
   connectionManager.connect().catch((error) => {
-    console.log('Initial connection attempt failed:', error.message);
+    console.log('Automatic connection attempt failed:', error.message);
   });
-}, 1000);
+}
+
+// Initialize connection when extension loads (with delay for server startup)
+setTimeout(autoConnect, 1000);
+
+// A worker Chrome ended anyway has no timers left; an alarm restarts it and
+// reconnects. 30s is Chrome's minimum alarm period.
+const RECONNECT_ALARM = 'dia-reactor-reconnect';
+if (browser.alarms) {
+  browser.alarms.create(RECONNECT_ALARM, { periodInMinutes: 0.5 });
+  browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === RECONNECT_ALARM) autoConnect();
+  });
+}
 
 // Handle messages from popup
 browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
@@ -2017,7 +2047,9 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     });
   } else if (request.action === "reconnect") {
     // Answer after the socket opens, not before, so the popup reports the
-    // real outcome rather than always looking successful.
+    // real outcome rather than always looking successful. A manual Reconnect
+    // takes the slot back from another profile.
+    setStoodDown(false);
     connectionManager.connect()
       .then(() => sendResponse({ success: true }))
       .catch((error) => sendResponse({ success: false, error: error.message }));

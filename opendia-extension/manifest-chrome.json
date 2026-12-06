@@ -13,6 +13,7 @@
     "tabs",
     "activeTab",
     "storage",
+    "alarms",
     "scripting",
     "bookmarks",
     "history"
