@@ -33,7 +33,7 @@ function loadBackground(wsPort, httpPort,
   const sandbox = {
     console: { log: () => {}, error: () => {}, warn: () => {} },
     setTimeout, clearTimeout, setInterval, clearInterval,
-    WebSocket, Date, JSON, Promise, Error, Math, Array, Object, String, Number, Boolean,
+    WebSocket, Date, JSON, Promise, Error, Math, Array, Object, String, Number, Boolean, crypto,
     performance: { now: () => Date.now() },
     // discoverServerPorts probes a fixed port list that will not contain our
     // test port, so answer the first probe and point it at the real server.
@@ -90,7 +90,7 @@ async function run() {
   try {
     assert('server listening', wsPort > 0 && httpPort > 0, `ws=${wsPort} http=${httpPort}`);
 
-    // --- Chrome MV3 service worker: stays alive, and stands down when replaced ---
+    // --- Chrome MV3 service worker: stays alive, and shares the server with other profiles ---
     const session = {};
     const alarms = [];
     const icons = [];
@@ -110,22 +110,20 @@ async function run() {
     assert('simulating Firefox MV2 (heartbeat path)',
       cm.isServiceWorker === false && !!cm.isFirefox);
 
-    // --- A stale socket's events must not touch live connection state ---
-    // This connection also replaces the worker's, as a second profile would.
+    // --- A second profile connects alongside, not instead ---
     await cm.connect();
     await sleep(400);
-    assert('replaced worker stood down', session.stoodDown === true, JSON.stringify(session));
-    assert('replaced worker does not reconnect', cmSW.reconnectTimer === null,
-      cmSW.reconnectTimer === null ? '' : 'ARMED');
-    assert('replaced: toolbar icon shows the ❌ badge',
-      lastIcon() === '/icons/icon-disconnected-16.png', lastIcon());
+    assert('second profile leaves the first connected', cmSW.mcpSocket?.readyState === WebSocket.OPEN);
+    assert('first profile keeps the plain toolbar icon', lastIcon() === '/icons/icon-16.png', lastIcon());
+
+    // --- A stale socket's events must not touch live connection state ---
     const socketA = cm.mcpSocket;
     assert('connected, socket A open', socketA && socketA.readyState === WebSocket.OPEN);
     assert('heartbeat installed', cm.heartbeatInterval !== null);
     assert('attempts reset on successful open', cm.reconnectAttempts === 0);
 
-    // Open a second connection. The server closes the previous extension socket
-    // when a new one arrives, so A's close event lands while B is the live one.
+    // Open a second connection from the same profile. The server closes that
+    // profile's previous socket, so A's close event lands while B is the live one.
     await cm.createConnection();
     await sleep(800);
     const socketB = cm.mcpSocket;

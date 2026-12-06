@@ -42,23 +42,28 @@ async function getCustomHttpPort() {
   }
 }
 
-// Close code the server uses when a newer extension connection (another
-// browser profile) takes its single extension slot. Must match server.js.
-const REPLACED_CLOSE_CODE = 4000;
-
-// Set after a REPLACED_CLOSE_CODE close, so this profile stops reclaiming the
-// slot and the two profiles don't take it from each other in a loop. Kept in
-// storage.session so a restarted worker remembers it; Reconnect clears it.
-const STOOD_DOWN_KEY = 'stoodDown';
-
-async function isStoodDown() {
-  if (!browser.storage.session) return false;
-  const result = await browser.storage.session.get(STOOD_DOWN_KEY);
-  return result?.[STOOD_DOWN_KEY] === true;
+// Identifies this browser profile to the server, which keeps one connection
+// per profile. Generated once and kept in storage.local, which is per profile;
+// the server also finds it on disk to learn the profile's name.
+let instanceIdPromise = null;
+function getInstanceId() {
+  instanceIdPromise ??= (async () => {
+    const { instanceId } = await browser.storage.local.get('instanceId');
+    if (instanceId) return instanceId;
+    const id = `dia-reactor-instance-${crypto.randomUUID()}`;
+    await browser.storage.local.set({ instanceId: id });
+    return id;
+  })();
+  return instanceIdPromise;
 }
 
-function setStoodDown(value) {
-  browser.storage.session?.set({ [STOOD_DOWN_KEY]: value });
+// Whether one of this profile's windows has focus right now.
+async function isFocused() {
+  try {
+    return (await browser.windows?.getLastFocused())?.focused === true;
+  } catch {
+    return false;
+  }
 }
 
 // Toolbar icon: the plain mark while connected, a red ❌ badge otherwise.
@@ -149,7 +154,7 @@ class ConnectionManager {
       const socket = new WebSocket(MCP_SERVER_URL);
       this.mcpSocket = socket;
 
-      socket.onopen = () => {
+      socket.onopen = async () => {
         if (this.mcpSocket !== socket) return;
         console.log('✅ Connected to MCP server');
         showConnected(true);
@@ -161,7 +166,9 @@ class ConnectionManager {
 
         socket.send(JSON.stringify({
           type: 'register',
-          tools: tools
+          tools: tools,
+          instanceId: await getInstanceId(),
+          focused: await isFocused(),
         }));
 
         // Also in an MV3 service worker: Chrome ends a worker after 30s
@@ -180,12 +187,6 @@ class ConnectionManager {
         console.log(`❌ Disconnected from MCP server (code: ${event.code}, reason: ${event.reason})`);
         this.clearHeartbeat(); // Clear heartbeat on disconnect
         showConnected(false);
-
-        if (event.code === REPLACED_CLOSE_CODE) {
-          console.log('⏸️ Another browser profile took the connection; standing down until Reconnect');
-          setStoodDown(true);
-          return;
-        }
 
         // Any other close (server restart, worker shutdown) retries. Waiting
         // for "the next message" never worked: it would arrive on this socket.
@@ -2032,17 +2033,20 @@ function getSelectionFunction() {
   };
 }
 
-// Connects unless already connected or another profile holds the slot.
+// Connects unless already connected.
 async function autoConnect() {
   if (connectionManager.getStatus().connected) return;
-  if (await isStoodDown()) {
-    showConnected(false);
-    return;
-  }
   connectionManager.connect().catch((error) => {
     console.log('Automatic connection attempt failed:', error.message);
   });
 }
+
+// Tells the server this profile is the one in use, so calls that name no tab
+// come here. Losing focus is not reported: the last profile used stays current.
+browser.windows?.onFocusChanged.addListener((windowId) => {
+  if (windowId === browser.windows.WINDOW_ID_NONE) return;
+  if (connectionManager.getStatus().connected) connectionManager.send({ type: 'focus' });
+});
 
 // Initialize connection when extension loads (with delay for server startup)
 setTimeout(autoConnect, 1000);
@@ -2069,9 +2073,7 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     });
   } else if (request.action === "reconnect") {
     // Answer after the socket opens, not before, so the popup reports the
-    // real outcome rather than always looking successful. A manual Reconnect
-    // takes the slot back from another profile.
-    setStoodDown(false);
+    // real outcome rather than always looking successful.
     connectionManager.connect()
       .then(() => sendResponse({ success: true }))
       .catch((error) => sendResponse({ success: false, error: error.message }));

@@ -8,6 +8,9 @@ const { exec } = require('child_process');
 // SSE transport
 const cors = require('cors');
 const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { spawn } = require('child_process');
 
 // Command line argument parsing
@@ -206,8 +209,58 @@ app.use(express.json());
 
 // WebSocket server for Chrome/Firefox Extension (will be initialized after port conflict resolution)
 let wss = null;
-let chromeExtensionSocket = null;
+// One entry per connected browser profile, keyed by the instance ID its
+// extension generates on first run: { id, ws, name, connectedAt }.
+const profiles = new Map();
+// The profile whose window was focused most recently. Calls that name no tab go there.
+let lastFocusedProfileId = null;
+// Which profile owns each tab ID, learned from tab_list and tab_create results.
+const tabOwners = new Map();
+let unnamedProfileCounter = 0;
 let availableTools = [];
+
+// Dia keeps each profile's extension storage under its own folder, and its
+// Local State file maps those folders to profile names.
+const DIA_USER_DATA = path.join(os.homedir(), "Library", "Application Support", "Dia", "User Data");
+
+// Names a profile by finding which profile folder's extension storage holds
+// its instance ID. Falls back to a short ID when Dia's files can't tell.
+function resolveProfileName(instanceId, extensionId) {
+  const fallback = `profile ${instanceId.slice(-4)}`;
+  if (!extensionId) return fallback;
+  try {
+    const localState = JSON.parse(fs.readFileSync(path.join(DIA_USER_DATA, "Local State"), "utf8"));
+    for (const [dir, info] of Object.entries(localState.profile?.info_cache ?? {})) {
+      const storeDir = path.join(DIA_USER_DATA, dir, "Local Extension Settings", extensionId);
+      if (!fs.existsSync(storeDir)) continue;
+      const holdsId = fs.readdirSync(storeDir)
+        .filter((file) => /\.(log|ldb)$/.test(file))
+        .some((file) => fs.readFileSync(path.join(storeDir, file)).includes(instanceId));
+      if (holdsId) return info.name;
+    }
+  } catch (error) {
+    console.error(`Could not read Dia's profile names: ${error.message}`);
+  }
+  return fallback;
+}
+
+function newestProfile() {
+  return [...profiles.values()].sort((a, b) => b.connectedAt - a.connectedAt)[0];
+}
+
+function profileNames() {
+  return [...profiles.values()].map((profile) => profile.name).join(", ");
+}
+
+const PROFILE_ARG = {
+  type: "string",
+  description:
+    'Dia profile to act in, by name (e.g. "SlipFit AI"). Omit it to use the profile that owns tab_id, or else the profile whose window was focused last.',
+};
+
+function withProfileArg(schema = { type: "object", properties: {} }) {
+  return { ...schema, properties: { ...schema.properties, profile: PROFILE_ARG } };
+}
 
 // Open SSE response streams, so tools/list_changed can reach SSE clients too.
 const sseClients = new Set();
@@ -297,18 +350,11 @@ async function handleMCPRequest(request) {
       case "tools/list":
         // Debug logging
         console.error(
-          `Tools/list called. Extension connected: ${
-            chromeExtensionSocket &&
-            chromeExtensionSocket.readyState === WebSocket.OPEN
-          }, Available tools: ${availableTools.length}`
+          `Tools/list called. Profiles connected: ${profiles.size}, Available tools: ${availableTools.length}`
         );
 
         // Return tools from extension if available, otherwise fallback tools
-        if (
-          chromeExtensionSocket &&
-          chromeExtensionSocket.readyState === WebSocket.OPEN &&
-          availableTools.length > 0
-        ) {
+        if (profiles.size > 0 && availableTools.length > 0) {
           console.error(
             `Returning ${availableTools.length} tools from extension`
           );
@@ -316,7 +362,7 @@ async function handleMCPRequest(request) {
             tools: availableTools.map((tool) => ({
               name: tool.name,
               description: tool.description,
-              inputSchema: tool.inputSchema,
+              inputSchema: withProfileArg(tool.inputSchema),
             })),
           };
         } else {
@@ -333,10 +379,7 @@ async function handleMCPRequest(request) {
         break;
 
       case "tools/call":
-        if (
-          !chromeExtensionSocket ||
-          chromeExtensionSocket.readyState !== WebSocket.OPEN
-        ) {
+        if (profiles.size === 0) {
           // Extension not connected - return helpful error
           result = {
             content: [
@@ -350,13 +393,7 @@ async function handleMCPRequest(request) {
         } else {
           // Extension connected - try the tool call
           try {
-            const toolResult = await callBrowserTool(
-              params.name,
-              params.arguments || {}
-            );
-
-            // Format response based on tool type
-            const formattedResult = formatToolResult(params.name, toolResult);
+            const formattedResult = await runTool(params.name, params.arguments || {});
 
             result = {
               content: [
@@ -1476,15 +1513,73 @@ function getFallbackTools() {
   ];
 }
 
-// Call browser tool through Chrome/Firefox Extension
-async function callBrowserTool(toolName, args) {
-  if (
-    !chromeExtensionSocket ||
-    chromeExtensionSocket.readyState !== WebSocket.OPEN
-  ) {
-    throw new Error(
-      "Browser Extension not connected. Make sure the extension is installed and active."
+// Runs a tool in the right profile and returns the text for the MCP client.
+async function runTool(toolName, rawArgs) {
+  const { profile: profileName, ...args } = rawArgs;
+  if (toolName === "tab_list" && !profileName && profiles.size > 1) {
+    return listTabsInAllProfiles(args);
+  }
+  const profile = await chooseProfile(profileName, args);
+  const result = await callBrowserTool(profile, toolName, args);
+  rememberTabOwners(profile, toolName, result);
+  const text = formatToolResult(toolName, result);
+  return profiles.size > 1 ? `🧭 Profile: ${profile.name}\n\n${text}` : text;
+}
+
+// tab_list across every connected profile, one section per profile.
+async function listTabsInAllProfiles(args) {
+  const sections = await Promise.all(
+    [...profiles.values()].map(async (profile) => {
+      try {
+        const result = await callBrowserTool(profile, "tab_list", args);
+        rememberTabOwners(profile, "tab_list", result);
+        return `## ${profile.name}\n\n${formatToolResult("tab_list", result)}`;
+      } catch (error) {
+        return `## ${profile.name}\n\n❌ ${error.message}`;
+      }
+    })
+  );
+  return sections.join("\n\n");
+}
+
+// A named profile if given; else the profile that owns the tab; else the
+// profile focused last; else the one that connected most recently.
+async function chooseProfile(profileName, args) {
+  if (profileName) {
+    const wanted = String(profileName).toLowerCase();
+    const profile = [...profiles.values()].find(
+      (p) => p.id === profileName || p.name.toLowerCase().includes(wanted)
     );
+    if (!profile) {
+      throw new Error(`No connected Dia profile matches "${profileName}". Connected: ${profileNames()}`);
+    }
+    return profile;
+  }
+
+  const tabId = args.tab_id ?? args.tab_ids?.[0];
+  if (tabId !== undefined && profiles.size > 1) {
+    if (!profiles.has(tabOwners.get(Number(tabId)))) {
+      await listTabsInAllProfiles({ current_window_only: false, include_details: false });
+    }
+    const owner = profiles.get(tabOwners.get(Number(tabId)));
+    if (owner) return owner;
+  }
+
+  return profiles.get(lastFocusedProfileId) ?? newestProfile();
+}
+
+function rememberTabOwners(profile, toolName, result) {
+  if (toolName === "tab_list") {
+    result?.tabs?.forEach((tab) => tabOwners.set(Number(tab.id), profile.id));
+  } else if (toolName === "tab_create" && result?.tab_id !== undefined) {
+    tabOwners.set(Number(result.tab_id), profile.id);
+  }
+}
+
+// Call browser tool through one profile's extension
+async function callBrowserTool(profile, toolName, args) {
+  if (profile.ws.readyState !== WebSocket.OPEN) {
+    throw new Error(`The ${profile.name} profile's extension is not connected.`);
   }
 
   // Date.now() alone collides when two calls fire in the same millisecond
@@ -1504,9 +1599,9 @@ async function callBrowserTool(toolName, args) {
       }
     }, 30000);
 
-    pendingCalls.set(callId, { resolve, reject, timeout });
+    pendingCalls.set(callId, { resolve, reject, timeout, profileId: profile.id });
 
-    chromeExtensionSocket.send(
+    profile.ws.send(
       JSON.stringify({
         id: callId,
         method: toolName,
@@ -1564,21 +1659,11 @@ function verifyExtensionClient(info, done) {
 
 // Setup WebSocket connection handlers
 function setupWebSocketHandlers() {
-  wss.on("connection", (ws) => {
-    // If an old extension socket is still tracked, close it before replacing
-    // so the previous connection's close handler can't later null out the new one.
-    if (chromeExtensionSocket && chromeExtensionSocket !== ws) {
-      console.error("Replacing existing Browser Extension connection");
-      try {
-        // 4000 tells the extension it was replaced, so it doesn't reclaim the slot.
-        chromeExtensionSocket.close(4000, 'Replaced by a newer extension connection');
-      } catch (e) {
-        // ignore — socket may already be half-closed
-      }
-    }
-
-    console.error("Browser Extension connected");
-    chromeExtensionSocket = ws;
+  wss.on("connection", (ws, req) => {
+    // Set when the extension registers. Until then this socket is no profile.
+    let profile = null;
+    // chrome-extension://<id>: names the extension's storage folder on disk.
+    const extensionId = (req.headers.origin || "").split("://")[1];
 
     // Set up ping/pong for keepalive
     const pingInterval = setInterval(() => {
@@ -1598,16 +1683,34 @@ function setupWebSocketHandlers() {
             console.error("⚠️ Ignoring register frame: tools is not an array");
             return;
           }
+          const id = typeof message.instanceId === "string" && message.instanceId
+            ? message.instanceId
+            : profile?.id ?? `unnamed-${++unnamedProfileCounter}`;
+          // A profile's worker can restart while its old socket lingers; the
+          // newer socket replaces only that profile's own connection.
+          const previous = profiles.get(id);
+          if (previous && previous.ws !== ws) {
+            console.error(`Replacing ${previous.name}'s previous connection`);
+            previous.ws.close(1000, "Replaced by a newer connection from the same profile");
+          }
+          profile = {
+            id,
+            ws,
+            name: previous?.ws === ws ? previous.name : resolveProfileName(id, extensionId),
+            connectedAt: previous?.ws === ws ? previous.connectedAt : Date.now(),
+          };
+          profiles.set(id, profile);
+          if (message.focused) lastFocusedProfileId = id;
           availableTools = message.tools;
+          console.error(
+            `Browser Extension connected: ${profile.name} (${profiles.size} profile(s): ${profileNames()})`
+          );
           console.error(
             `✅ Registered ${availableTools.length} browser tools from extension`
           );
-          console.error(
-            `🎯 Enhanced tools with anti-detection bypass: ${availableTools
-              .map((t) => t.name)
-              .join(", ")}`
-          );
           notifyToolsListChanged();
+        } else if (message.type === "focus") {
+          if (profile) lastFocusedProfileId = profile.id;
         } else if (message.type === "ping") {
           // Respond to ping with pong
           ws.send(JSON.stringify({ type: "pong", timestamp: Date.now() }));
@@ -1622,32 +1725,28 @@ function setupWebSocketHandlers() {
 
     ws.on("close", (code, reason) => {
       clearInterval(pingInterval);
-      // Only clear tracked state if THIS socket is still the active one.
-      // Without this guard, a stale close event from a previous connection
-      // can null out a freshly reconnected extension and make the server
-      // falsely report "extension not connected" until the user restarts.
-      if (chromeExtensionSocket === ws) {
-        console.error(`Browser Extension disconnected (code ${code}${reason?.length ? `, ${reason}` : ''})`);
-        chromeExtensionSocket = null;
-        availableTools = []; // Clear tools when extension disconnects
-        notifyToolsListChanged();
-        // Reject any in-flight tool calls immediately so the MCP client
-        // sees a real error instead of hanging for up to 30s waiting on
-        // a socket that's gone.
-        if (pendingCalls.size > 0) {
-          console.error(
-            `Rejecting ${pendingCalls.size} in-flight tool call(s) due to extension disconnect`
-          );
-          for (const pending of pendingCalls.values()) {
-            clearTimeout(pending.timeout);
-            pending.reject(
-              new Error("Browser Extension disconnected mid-call")
-            );
-          }
-          pendingCalls.clear();
-        }
-      } else {
+      // Only clear state if THIS socket is still the profile's live one. A
+      // replaced socket's late close must not drop its newer connection.
+      if (!profile || profiles.get(profile.id)?.ws !== ws) {
         console.error("Stale Browser Extension socket closed (already replaced)");
+        return;
+      }
+      profiles.delete(profile.id);
+      if (lastFocusedProfileId === profile.id) lastFocusedProfileId = null;
+      console.error(
+        `Browser Extension disconnected: ${profile.name} (code ${code}${reason?.length ? `, ${reason}` : ''}; ${profiles.size} profile(s) left)`
+      );
+      if (profiles.size === 0) {
+        availableTools = []; // Clear tools when the last extension disconnects
+        notifyToolsListChanged();
+      }
+      // Reject this profile's in-flight calls immediately so the MCP client
+      // sees a real error instead of hanging for up to 30s on a dead socket.
+      for (const [callId, pending] of pendingCalls) {
+        if (pending.profileId !== profile.id) continue;
+        clearTimeout(pending.timeout);
+        pending.reject(new Error("Browser Extension disconnected mid-call"));
+        pendingCalls.delete(callId);
       }
     });
 
@@ -1756,7 +1855,11 @@ function startStdio() {
 app.get('/health', (req, res) => {
   res.json({
     status: 'ok',
-    chromeExtensionConnected: chromeExtensionSocket !== null,
+    chromeExtensionConnected: profiles.size > 0,
+    profiles: [...profiles.values()].map((profile) => ({
+      name: profile.name,
+      lastFocused: profile.id === lastFocusedProfileId,
+    })),
     availableTools: availableTools.length,
     transport: sseOnly ? 'sse-only' : 'hybrid',
     tunnelEnabled: enableTunnel,
@@ -1807,7 +1910,7 @@ async function startServer() {
 
   // Initialize WebSocket server after port resolution.
   // Bound to loopback: this socket is the browser-automation control channel, and
-  // whoever holds it becomes chromeExtensionSocket (see setupWebSocketHandlers).
+  // whoever connects can act as a browser profile (see setupWebSocketHandlers).
   // The extension connects to ws://localhost:5555 from the same machine, and the
   // optional ngrok tunnel forwards the HTTP port only, so nothing legitimate
   // needs this reachable off-host.
