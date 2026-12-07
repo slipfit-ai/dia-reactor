@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="149.2 150.2 954.4 954.4" role="img" aria-labelledby="title desc">
-  <title id="title">SlipFit AI YouTube avatar</title>
-  <desc id="desc">The SlipFit AI mark with modeled blue and yellow surfaces on a gray twill carbon-fiber background.</desc>
+  <title id="title">SlipFit AI mark, small sizes</title>
+  <desc id="desc">The SlipFit AI mark with its vertical gradients on a transparent background, without the lift shadow, for renderings of 128 px and below.</desc>
   <defs>
     <pattern id="twill" width="40" height="40" patternUnits="userSpaceOnUse">
       <rect width="40" height="40" fill="#444444"/>
