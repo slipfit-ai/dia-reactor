@@ -20,14 +20,8 @@ jobs:
           cache: npm
           cache-dependency-path: opendia-mcp/package-lock.json
       - run: npm ci
-      - name: Syntax-check server
-        run: node --check server.js
-      - name: Protocol tests
-        run: node test-protocol.js
-      - name: Connection tests
-        run: node test-connection.js
-      - name: Config tests
-        run: node test-config.js
+      - name: Tests
+        run: npm test
 
   extension:
     name: Browser extension
