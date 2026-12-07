@@ -3,10 +3,7 @@
 // the server and the `ws` client, which are this package's dependencies; it
 // reads the extension source directly and never imports from that package.
 //
-// Simulates Firefox MV2 (importScripts undefined -> isServiceWorker false, a
-// manifest with applications.gecko -> isFirefox true). That is the path which
-// installs a heartbeat and schedules reconnects, so it is where a stale socket
-// event does the most damage.
+// Simulates Chrome MV3 service workers, one per Dia profile.
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -21,15 +18,12 @@ const { assert, state } = makeAsserter();
 
 // Loads the real background.js under stubbed extension globals. `storage` seeds
 // browser.storage.local and `probed` collects every URL discovery fetches.
-// `serviceWorker` simulates Chrome MV3 instead: importScripts defined, plus
-// storage.session, alarms and action, which `session`, `alarms` and `icons`
-// (every toolbar icon set, in order) expose to the test.
+// storage.session, alarms and action are exposed to the test through
+// `session`, `alarms` and `icons` (every toolbar icon set, in order).
 function loadBackground(wsPort, httpPort,
-  { storage = {}, probed = [], serviceWorker = false, session = {}, alarms = [], icons = [] } = {}) {
+  { storage = {}, probed = [], session = {}, alarms = [], icons = [] } = {}) {
   const answerPort = storage.customHttpPort ?? 5556;
-  const manifest = serviceWorker
-    ? { manifest_version: 3 }
-    : { manifest_version: 2, applications: { gecko: { id: 'dia-reactor@test' } } };
+  const manifest = { manifest_version: 3 };
   const sandbox = {
     console: { log: () => {}, error: () => {}, warn: () => {} },
     setTimeout, clearTimeout, setInterval, clearInterval,
@@ -61,20 +55,18 @@ function loadBackground(wsPort, httpPort,
     } },
     tabs: { query: async () => [], get: async () => ({}), sendMessage: () => {} },
   };
-  if (serviceWorker) {
-    sandbox.importScripts = () => {};
-    sandbox.browser.storage.session = {
-      get: async (key) => ({ [key]: session[key] }),
-      set: async (values) => { Object.assign(session, values); },
-    };
-    sandbox.browser.alarms = {
-      create: (name, info) => alarms.push({ name, ...info }),
-      onAlarm: { addListener: () => {} },
-    };
-    sandbox.browser.action = {
-      setIcon: async ({ path }) => { icons.push(path[16]); },
-    };
-  }
+  sandbox.importScripts = () => {};
+  sandbox.browser.storage.session = {
+    get: async (key) => ({ [key]: session[key] }),
+    set: async (values) => { Object.assign(session, values); },
+  };
+  sandbox.browser.alarms = {
+    create: (name, info) => alarms.push({ name, ...info }),
+    onAlarm: { addListener: () => {} },
+  };
+  sandbox.browser.action = {
+    setIcon: async ({ path }) => { icons.push(path[16]); },
+  };
 
   const ctx = vm.createContext(sandbox);
   // Top-level const/let stay lexical in a vm script, so export what we drive.
@@ -95,8 +87,8 @@ async function run() {
     const alarms = [];
     const icons = [];
     const lastIcon = () => icons[icons.length - 1] ?? '';
-    const cmSW = loadBackground(wsPort, httpPort, { serviceWorker: true, session, alarms, icons });
-    assert('simulating a Chrome MV3 service worker', cmSW.isServiceWorker === true && !cmSW.isFirefox);
+    const cmSW = loadBackground(wsPort, httpPort, { session, alarms, icons });
+    assert('simulating a Chrome MV3 service worker', cmSW.isServiceWorker === true);
     assert('reconnect alarm created at the 30s minimum',
       alarms.length === 1 && alarms[0].periodInMinutes === 0.5, JSON.stringify(alarms));
     await cmSW.connect();
@@ -107,8 +99,6 @@ async function run() {
 
     const cm = loadBackground(wsPort, httpPort);
     assert('background.js loaded, ConnectionManager present', !!cm);
-    assert('simulating Firefox MV2 (heartbeat path)',
-      cm.isServiceWorker === false && !!cm.isFirefox);
 
     // --- A second profile connects alongside, not instead ---
     await cm.connect();

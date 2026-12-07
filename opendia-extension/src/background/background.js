@@ -5,8 +5,6 @@ if (typeof browser === 'undefined' && typeof chrome !== 'undefined') {
 
 // Browser detection
 const browserInfo = {
-  isFirefox: typeof browser !== 'undefined' && browser.runtime.getManifest().applications?.gecko,
-  isChrome: typeof chrome !== 'undefined' && !browser.runtime.getManifest().applications?.gecko,
   isServiceWorker: typeof importScripts === 'function',
   manifestVersion: browser.runtime.getManifest().manifest_version
 };
@@ -30,8 +28,7 @@ browser.storage.local.get(['safetyMode'], (result) => {
 });
 
 // HTTP port the user set in the popup, or null. Read fresh on every discovery
-// so a change applies without restarting the extension. Promise form, so it
-// works on both Chrome MV3 and Firefox's native browser.* API.
+// so a change applies without restarting the extension.
 async function getCustomHttpPort() {
   try {
     const result = await browser.storage.local.get('customHttpPort');
@@ -73,7 +70,7 @@ const TOOLBAR_ICONS = {
 };
 
 function showConnected(connected) {
-  const action = browser.action || browser.browserAction;
+  const action = browser.action;
   if (!action) return;
   const path = connected ? TOOLBAR_ICONS.connected : TOOLBAR_ICONS.disconnected;
   Promise.resolve(action.setIcon({ path })).catch((error) => {
@@ -90,7 +87,6 @@ class ConnectionManager {
     this.heartbeatInterval = null;
     this.pendingConnect = null;
     this.isServiceWorker = browserInfo.isServiceWorker;
-    this.isFirefox = browserInfo.isFirefox;
   }
 
   // Resolves once the socket is usable, so callers can't send on a CONNECTING
@@ -359,32 +355,10 @@ async function ensureContentScriptReady(tabId, retries = 3) {
           
           console.log(`🔄 Injecting content script into tab ${tabId}`);
           
-          // Use appropriate API based on browser
-          if (browser.scripting) {
-            // Chrome MV3
-            await browser.scripting.executeScript({
-              target: { tabId: tabId },
-              files: ['src/content/content.js']
-            });
-          } else {
-            // Firefox MV2 - check if already injected first
-            try {
-              const result = await browser.tabs.executeScript(tabId, {
-                code: 'typeof window.DiaReactorContentScriptLoaded !== "undefined"'
-              });
-              
-              if (result && result[0]) {
-                console.log(`🔄 Content script already present in tab ${tabId}`);
-                return true;
-              }
-            } catch (e) {
-              // Continue with injection if check fails
-            }
-            
-            await browser.tabs.executeScript(tabId, {
-              file: 'src/content/content.js'
-            });
-          }
+          await browser.scripting.executeScript({
+            target: { tabId: tabId },
+            files: ['src/content/content.js']
+          });
           
           // Wait a moment for script to initialize
           await new Promise(resolve => setTimeout(resolve, 1000));
@@ -1898,20 +1872,10 @@ async function getSelectedText(params) {
   try {
     const targetTab = await resolveTargetTab(tab_id);
 
-    // Execute script to get selected text - handle browser differences
-    let results;
-    if (browser.scripting) {
-      // Chrome MV3
-      results = await browser.scripting.executeScript({
-        target: { tabId: targetTab.id },
-        func: getSelectionFunction
-      });
-    } else {
-      // Firefox MV2
-      results = await browser.tabs.executeScript(targetTab.id, {
-        code: `(${getSelectionFunction.toString()})()`
-      });
-    }
+    const results = await browser.scripting.executeScript({
+      target: { tabId: targetTab.id },
+      func: getSelectionFunction
+    });
 
     const result = results[0]?.result || results[0];
     

@@ -207,7 +207,7 @@ function requireToken(req, res, next) {
 app.use(guardOrigin);
 app.use(express.json());
 
-// WebSocket server for Chrome/Firefox Extension (will be initialized after port conflict resolution)
+// WebSocket server for the browser extension (will be initialized after port conflict resolution)
 let wss = null;
 // One entry per connected browser profile, keyed by the instance ID its
 // extension generates on first run: { id, ws, name, connectedAt }.
@@ -385,7 +385,7 @@ async function handleMCPRequest(request) {
             content: [
               {
                 type: "text",
-                text: "❌ Browser Extension not connected. Please install and activate the browser extension, then try again.\n\nSetup instructions:\n\nFor Chrome: \n1. Go to chrome://extensions/\n2. Enable Developer mode\n3. Click 'Load unpacked' and select the Chrome extension folder\n\nFor Firefox:\n1. Go to about:debugging#/runtime/this-firefox\n2. Click 'Load Temporary Add-on...'\n3. Select the manifest-firefox.json file\n\n🎯 Features: Anti-detection bypass for Twitter/X, LinkedIn, Facebook + universal automation",
+                text: "❌ Browser Extension not connected. Please install and activate the dia-reactor extension in Dia, then try again.\n\nSetup instructions:\n1. Go to dia://extensions/\n2. Enable Developer mode\n3. Click 'Load unpacked' and select the extension's dist/chrome folder",
               },
             ],
             isError: true,
@@ -1611,7 +1611,7 @@ async function callBrowserTool(profile, toolName, args) {
   });
 }
 
-// Handle tool responses from Chrome/Firefox Extension
+// Handle tool responses from the browser extension
 function handleToolResponse(message) {
   const pending = pendingCalls.get(message.id);
   if (pending) {

@@ -138,8 +138,6 @@ safetyModeToggle.addEventListener('change', () => {
 // Custom HTTP Port Management
 const customHttpPortInput = document.getElementById("customHttpPort");
 
-// Promise form (not a callback) so it behaves the same on Chrome MV3 and
-// Firefox's native browser.* API.
 function loadCustomHttpPort() {
   storageAPI.local.get(['customHttpPort']).then((result) => {
     customHttpPortInput.value = result?.customHttpPort ?? '';

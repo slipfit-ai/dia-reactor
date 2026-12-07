@@ -5,11 +5,8 @@
   "scripts": {
     "build": "node build.js",
     "build:chrome": "node build.js chrome",
-    "build:firefox": "node build.js firefox",
     "dev:chrome": "npm run build:chrome && echo 'Load dist/chrome in Chrome'",
-    "dev:firefox": "npm run build:firefox && web-ext run --source-dir=dist/firefox",
-    "package:chrome": "npm run build:chrome && cd dist/chrome && zip -r ../dia-reactor-chrome.zip .",
-    "package:firefox": "npm run build:firefox && cd dist/firefox && web-ext build --overwrite-dest"
+    "package:chrome": "npm run build:chrome && cd dist/chrome && zip -r ../dia-reactor-chrome.zip ."
   },
   "keywords": [
     "webextension",
@@ -22,8 +19,7 @@
     "webextension-polyfill": "^0.12.0"
   },
   "devDependencies": {
-    "fs-extra": "^11.4.1",
-    "web-ext": "^10.7.0"
+    "fs-extra": "^11.4.1"
   },
   "overrides": {
     "brace-expansion": "^1.1.16",

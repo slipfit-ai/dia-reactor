@@ -37,11 +37,9 @@ jobs:
           cache: npm
           cache-dependency-path: opendia-extension/package-lock.json
       - run: npm ci
-      - name: Build Chrome + Firefox
+      - name: Build
         run: npm run build
       - name: Validate builds
         run: node build.js validate
       - name: Structure tests
         run: node test-extension.js
-      - name: Lint Firefox build (web-ext)
-        run: npx web-ext lint --source-dir=dist/firefox --self-hosted

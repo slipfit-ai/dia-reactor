@@ -26,11 +26,6 @@ function testManifestStructure(browser) {
       results.push(check('Background service worker', Boolean(manifest.background?.service_worker)));
       results.push(check('Action', Boolean(manifest.action)));
       results.push(check('Host permissions', (manifest.host_permissions || []).length > 0));
-    } else {
-      results.push(check('Manifest V2', manifest.manifest_version === 2));
-      results.push(check('Background scripts', (manifest.background?.scripts || []).length > 0));
-      results.push(check('Browser action', Boolean(manifest.browser_action)));
-      results.push(check('Gecko ID', Boolean(manifest.applications?.gecko?.id)));
     }
 
     results.push(check('Permissions', (manifest.permissions || []).length > 0));
@@ -42,10 +37,6 @@ function testManifestStructure(browser) {
     results.push(check('WebExtension polyfill', fs.existsSync(path.join(buildDir, polyfillRelPath))));
     results.push(check('Polyfill in content scripts',
       Boolean(manifest.content_scripts?.[0]?.js?.includes(polyfillRelPath))));
-    if (browser === 'firefox') {
-      results.push(check('Polyfill in background',
-        Boolean(manifest.background?.scripts?.includes(polyfillRelPath))));
-    }
 
     const passed = results.every(Boolean);
     console.log(passed
@@ -69,7 +60,7 @@ const SCRIPT_TESTS = [
       ['Uses browser API', usesBrowserAPI],
       ['Has connection manager', (s) => s.includes('ConnectionManager')],
       ['Has browser detection', (s) =>
-        s.includes('browserInfo') || s.includes('isFirefox') || s.includes('isServiceWorker')],
+        s.includes('browserInfo') || s.includes('isServiceWorker')],
       ['Has WebSocket management', (s) => s.includes('WebSocket') && s.includes('connect')],
     ],
   },
@@ -115,7 +106,7 @@ function testScript(browser, { label, relPath, probes }) {
 function runAllTests() {
   console.log('🚀 Testing cross-browser extension compatibility...\n');
 
-  const browsers = ['chrome', 'firefox'];
+  const browsers = ['chrome'];
   let allPassed = true;
 
   for (const browser of browsers) {
@@ -138,14 +129,12 @@ function runAllTests() {
     process.exit(1);
   }
 
-  console.log('🎉 All tests passed! Cross-browser extension is ready.');
+  console.log('🎉 All tests passed! Extension is ready.');
   console.log('\n📦 Distribution packages:');
   console.log('   Chrome: dist/dia-reactor-chrome.zip');
-  console.log('   Firefox: dist/dia-reactor-firefox.zip');
   console.log('\n🧪 Manual testing:');
-  console.log('   1. Chrome: Load dist/chrome in chrome://extensions');
-  console.log('   2. Firefox: Load dist/firefox in about:debugging');
-  console.log('   3. Both should connect to MCP server on localhost:5555/5556');
+  console.log('   1. Dia: Load dist/chrome in dia://extensions');
+  console.log('   2. It should connect to the server on localhost:5555/5556');
 }
 
 runAllTests();

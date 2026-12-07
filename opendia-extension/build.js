@@ -34,17 +34,14 @@ async function buildAll() {
   
   try {
     await buildForBrowser('chrome');
-    await buildForBrowser('firefox');
     
     console.log('🎉 All extensions built successfully!');
     console.log('');
     console.log('📁 Build outputs:');
     console.log('   Chrome MV3: dist/chrome/');
-    console.log('   Firefox MV2: dist/firefox/');
     console.log('');
     console.log('🧪 Testing instructions:');
-    console.log('   Chrome: Load dist/chrome in chrome://extensions (Developer mode)');
-    console.log('   Firefox: Load dist/firefox in about:debugging#/runtime/this-firefox');
+    console.log('   Dia: Load dist/chrome in dia://extensions (Developer mode)');
     
   } catch (error) {
     console.error('❌ Build failed:', error);
@@ -61,21 +58,10 @@ async function createPackages() {
     // Create Chrome package
     console.log('Creating Chrome package...');
     execSync('cd dist/chrome && zip -r ../dia-reactor-chrome.zip .', { stdio: 'inherit' });
-    
-    // Create Firefox package (using web-ext if available)
-    console.log('Creating Firefox package...');
-    try {
-      execSync('cd dist/firefox && web-ext build --overwrite-dest', { stdio: 'inherit' });
-      console.log('✅ Firefox package created with web-ext');
-    } catch (e) {
-      // Fallback to zip if web-ext is not available
-      console.log('⚠️ web-ext not available, using zip fallback');
-      execSync('cd dist/firefox && zip -r ../dia-reactor-firefox.zip .', { stdio: 'inherit' });
-    }
+
     
     console.log('📦 Distribution packages created:');
     console.log('   Chrome: dist/dia-reactor-chrome.zip');
-    console.log('   Firefox: dist/dia-reactor-firefox.zip (or .xpi)');
     
   } catch (error) {
     console.error('❌ Package creation failed:', error);
@@ -117,13 +103,6 @@ async function validateBuild(browser) {
       if (!manifest.background?.service_worker) {
         throw new Error('Chrome build must specify service_worker in background');
       }
-    } else if (browser === 'firefox') {
-      if (manifest.manifest_version !== 2) {
-        throw new Error('Firefox build must use manifest version 2');
-      }
-      if (!manifest.background?.scripts) {
-        throw new Error('Firefox build must specify scripts in background');
-      }
     }
     
     console.log(`✅ ${browser} build validation passed`);
@@ -139,9 +118,8 @@ async function validateAllBuilds() {
   console.log('🔍 Validating all builds...');
   
   const chromeValid = await validateBuild('chrome');
-  const firefoxValid = await validateBuild('firefox');
   
-  if (chromeValid && firefoxValid) {
+  if (chromeValid) {
     console.log('✅ All builds validated successfully');
     return true;
   } else {
@@ -158,9 +136,6 @@ if (require.main === module) {
   switch (command) {
     case 'chrome':
       buildForBrowser('chrome');
-      break;
-    case 'firefox':
-      buildForBrowser('firefox');
       break;
     case 'validate':
       // Exit non-zero on failure, or the CI "Validate builds" step passes

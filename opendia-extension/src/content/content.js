@@ -1,11 +1,10 @@
 // Browser automation content script. Fills React-controlled editors via
 // execCommand, which they accept where programmatic value writes are ignored.
-// Import WebExtension polyfill for cross-browser compatibility
 if (typeof browser === 'undefined' && typeof chrome !== 'undefined') {
   globalThis.browser = chrome;
 }
 
-// Prevent multiple injections - especially important for Firefox
+// Prevent multiple injections
 if (typeof window.DiaReactorContentScriptLoaded !== 'undefined') {
   console.log("dia-reactor content script already loaded, skipping re-injection");
 } else {
