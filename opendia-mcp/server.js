@@ -343,7 +343,7 @@ async function handleMCPRequest(request) {
             version: SERVER_VERSION,
           },
           instructions:
-            "🎯 Enhanced browser automation with anti-detection bypass for Twitter/X, LinkedIn, Facebook. Extension may take a moment to connect.",
+            "Reads and drives the Dia browser through the dia-reactor extension. Extension may take a moment to connect.",
         };
         break;
 
@@ -516,8 +516,8 @@ function formatToolResult(toolName, result) {
 
 function formatPageAnalyzeResult(result, metadata) {
   if (result.elements && result.elements.length > 0) {
-    const platformInfo = result.summary?.anti_detection_platform
-      ? `\n🎯 Anti-detection platform detected: ${result.summary.anti_detection_platform}`
+    const platformInfo = result.summary?.rich_editor_platform
+      ? `\n🎯 Rich-editor platform: ${result.summary.rich_editor_platform}`
       : "";
 
     const summary =
@@ -537,8 +537,8 @@ function formatPageAnalyzeResult(result, metadata) {
     return `${summary}\n\n${JSON.stringify(metadata, null, 2)}`;
   } else {
     const intentHint = result.intent_hint || "unknown";
-    const platformInfo = result.summary?.anti_detection_platform
-      ? `\nPlatform: ${result.summary.anti_detection_platform}`
+    const platformInfo = result.summary?.rich_editor_platform
+      ? `\nPlatform: ${result.summary.rich_editor_platform}`
       : "";
     return `No relevant elements found for intent: "${intentHint}"${platformInfo}\n\n${JSON.stringify(
       metadata,
@@ -652,12 +652,12 @@ function formatElementClickResult(result, metadata) {
 
 function formatElementFillResult(result, metadata) {
   const methodEmojis = {
-    twitter_direct_bypass: "🐦 Twitter Direct Bypass",
-    linkedin_direct_bypass: "💼 LinkedIn Direct Bypass",
-    facebook_direct_bypass: "📘 Facebook Direct Bypass",
-    generic_direct_bypass: "🎯 Generic Direct Bypass",
+    twitter_editor_input: "🐦 X editor input",
+    linkedin_editor_input: "💼 LinkedIn editor input",
+    facebook_editor_input: "📘 Facebook editor input",
+    generic_editor_input: "🎯 Generic editor input",
     standard_fill: "🔧 Standard Fill",
-    anti_detection_bypass: "🛡️ Anti-Detection Bypass",
+    rich_editor_match: "🎯 Rich-editor match",
   };
 
   const methodDisplay = methodEmojis[result.method] || result.method;
@@ -673,16 +673,16 @@ function formatElementFillResult(result, metadata) {
     fillResult += `📄 Result: "${result.actual_value}"\n`;
   }
 
-  // Add bypass-specific information
+  // Add rich-editor-specific information
   if (
-    result.method?.includes("bypass") &&
+    result.method?.includes("editor_input") &&
     result.execCommand_result !== undefined
   ) {
     fillResult += `🔧 execCommand success: ${result.execCommand_result}\n`;
   }
 
-  if (!result.success && result.method?.includes("bypass")) {
-    fillResult += `\n⚠️ Direct bypass failed - page may have enhanced detection. Try refreshing the page.\n`;
+  if (!result.success && result.method?.includes("editor_input")) {
+    fillResult += `\n⚠️ Rich-editor text entry failed - the site's editor may have changed. Try refreshing the page.\n`;
   }
 
   return `${fillResult}\n${JSON.stringify(metadata, null, 2)}`;
@@ -1071,7 +1071,7 @@ function getFallbackTools() {
     {
       name: "element_fill",
       description:
-        "✏️ BACKGROUND TAB READY: Fill forms in any tab without switching! Enhanced focus and event simulation for modern web apps with anti-detection bypass for Twitter/X, LinkedIn, Facebook. Use tab_id to fill forms in background tabs. (Extension required)",
+        "✏️ BACKGROUND TAB READY: Fill forms in any tab without switching! Enhanced focus and event simulation for modern web apps, with text entry that works in the rich post editors on X, LinkedIn and Facebook. Use tab_id to fill forms in background tabs. (Extension required)",
       inputSchema: {
         type: "object",
         properties: {
@@ -1868,7 +1868,7 @@ app.get('/health', (req, res) => {
       http: HTTP_PORT
     },
     features: [
-      'Anti-detection bypass for Twitter/X, LinkedIn, Facebook',
+      'Text entry for the rich post editors on X, LinkedIn and Facebook',
       'Two-phase intelligent page analysis',
       'Smart content extraction with summarization',
       'Element state detection and interaction readiness',
@@ -1891,7 +1891,7 @@ app.get('/ports', (req, res) => {
 
 // Server startup with port conflict resolution
 async function startServer() {
-  console.error("🚀 Enhanced Browser MCP Server with Anti-Detection Features");
+  console.error("🚀 dia-reactor MCP server");
   console.error(`📊 Default ports: WebSocket=${WS_PORT}, HTTP=${HTTP_PORT}`);
 
   // A stdio client shares an already-running server rather than starting a
@@ -1936,7 +1936,7 @@ async function startServer() {
       console.error(`🔑 /sse token: ${AUTH_TOKEN}`);
       console.error('   Send it as: Authorization: Bearer <token>');
     }
-    console.error("🎯 Features: Anti-detection bypass + intelligent automation");
+    console.error("🎯 Features: rich-editor text entry + intelligent automation");
   });
 
   // Auto-tunnel if requested

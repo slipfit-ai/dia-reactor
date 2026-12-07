@@ -12,21 +12,22 @@ if (typeof window.DiaReactorContentScriptLoaded !== 'undefined') {
 
 console.log("dia-reactor content script loaded");
 
-// Anti-Detection Platform Configuration
-const ANTI_DETECTION_PLATFORMS = {
+// Sites whose post editors ignore programmatic value writes, so text is
+// entered with execCommand instead (see the *EditorInput methods).
+const RICH_EDITOR_PLATFORMS = {
   "twitter.com": {
     selectors: {
       textarea: "[data-testid='tweetTextarea_0']",
       submit: "[data-testid='tweetButtonInline'], [data-testid='tweetButton']",
     },
-    bypassMethod: "twitter_direct",
+    editorMethod: "twitter",
   },
   "x.com": {
     selectors: {
       textarea: "[data-testid='tweetTextarea_0']",
       submit: "[data-testid='tweetButtonInline'], [data-testid='tweetButton']",
     },
-    bypassMethod: "twitter_direct",
+    editorMethod: "twitter",
   },
   // Add other platforms that need special handling
   "linkedin.com": {
@@ -34,14 +35,14 @@ const ANTI_DETECTION_PLATFORMS = {
       textarea: "[contenteditable='true'][role='textbox']",
       submit: "[data-control-name='share.post']",
     },
-    bypassMethod: "linkedin_direct",
+    editorMethod: "linkedin",
   },
   "facebook.com": {
     selectors: {
       textarea: "[contenteditable='true'][data-text='true']",
       submit: "[data-testid='react-composer-post-button']",
     },
-    bypassMethod: "facebook_direct",
+    editorMethod: "facebook",
   },
 };
 
@@ -87,8 +88,7 @@ class BrowserAutomation {
           result = await this.clickElement(data);
           break;
         case "element_fill":
-          // 🎯 CRITICAL: Anti-Detection Bypass Implementation
-          result = await this.fillElementWithAntiDetection(data);
+          result = await this.fillElementWithEditorSupport(data);
           break;
         case "wait_for":
           result = await this.waitForCondition(data);
@@ -142,8 +142,7 @@ class BrowserAutomation {
     }
   }
 
-  // 🎯 ANTI-DETECTION BYPASS METHOD
-  async fillElementWithAntiDetection({
+  async fillElementWithEditorSupport({
     element_id,
     value,
     clear_first = true,
@@ -155,13 +154,13 @@ class BrowserAutomation {
     }
 
     const hostname = window.location.hostname;
-    const platformConfig = this.detectAntiDetectionPlatform(hostname);
+    const platformConfig = this.detectRichEditorPlatform(hostname);
 
-    if (platformConfig && this.shouldUseBypass(element, platformConfig)) {
+    if (platformConfig && this.shouldUseEditorInput(element, platformConfig)) {
       console.log(
-        `🎯 Using ${platformConfig.bypassMethod} bypass for ${hostname}`
+        `🎯 Using ${platformConfig.editorMethod} editor input for ${hostname}`
       );
-      return await this.executeDirectBypass(
+      return await this.executeEditorInput(
         element,
         value,
         platformConfig,
@@ -179,14 +178,14 @@ class BrowserAutomation {
     }
   }
 
-  detectAntiDetectionPlatform(hostname) {
+  detectRichEditorPlatform(hostname) {
     // Check exact matches first
-    if (ANTI_DETECTION_PLATFORMS[hostname]) {
-      return ANTI_DETECTION_PLATFORMS[hostname];
+    if (RICH_EDITOR_PLATFORMS[hostname]) {
+      return RICH_EDITOR_PLATFORMS[hostname];
     }
 
     // Check subdomain matches
-    for (const [domain, config] of Object.entries(ANTI_DETECTION_PLATFORMS)) {
+    for (const [domain, config] of Object.entries(RICH_EDITOR_PLATFORMS)) {
       if (hostname.includes(domain) || hostname.endsWith(`.${domain}`)) {
         return config;
       }
@@ -195,7 +194,7 @@ class BrowserAutomation {
     return null;
   }
 
-  shouldUseBypass(element, platformConfig) {
+  shouldUseEditorInput(element, platformConfig) {
     // Check if element matches platform-specific selectors
     try {
       const isTextarea =
@@ -212,29 +211,29 @@ class BrowserAutomation {
         }
       });
     } catch (error) {
-      console.warn("Bypass detection failed:", error);
+      console.warn("Rich-editor check failed:", error);
       return false;
     }
   }
 
-  async executeDirectBypass(element, value, platformConfig, element_id) {
+  async executeEditorInput(element, value, platformConfig, element_id) {
     try {
-      console.log(`🔓 Executing ${platformConfig.bypassMethod} bypass`);
+      console.log(`Executing ${platformConfig.editorMethod} editor input`);
 
-      switch (platformConfig.bypassMethod) {
-        case "twitter_direct":
-          return await this.twitterDirectBypass(element, value, element_id);
-        case "linkedin_direct":
-          return await this.linkedinDirectBypass(element, value, element_id);
-        case "facebook_direct":
-          return await this.facebookDirectBypass(element, value, element_id);
+      switch (platformConfig.editorMethod) {
+        case "twitter":
+          return await this.twitterEditorInput(element, value, element_id);
+        case "linkedin":
+          return await this.linkedinEditorInput(element, value, element_id);
+        case "facebook":
+          return await this.facebookEditorInput(element, value, element_id);
         default:
-          // Generic direct bypass
-          return await this.genericDirectBypass(element, value, element_id);
+          // Generic editor input
+          return await this.genericEditorInput(element, value, element_id);
       }
     } catch (error) {
       console.error(
-        "Direct bypass failed, falling back to standard method:",
+        "Rich-editor input failed, falling back to standard method:",
         error
       );
       return await this.fillElementStandard({
@@ -246,7 +245,7 @@ class BrowserAutomation {
     }
   }
 
-  async twitterDirectBypass(element, value, element_id) {
+  async twitterEditorInput(element, value, element_id) {
     element.scrollIntoView({ behavior: "smooth", block: "center" });
     await new Promise((r) => setTimeout(r, 200));
 
@@ -269,13 +268,13 @@ class BrowserAutomation {
       element_id: element_id,
       value: value,
       actual_value: currentText,
-      method: "twitter_direct_bypass",
+      method: "twitter_editor_input",
       execCommand_result: execResult,
       element_name: this.getElementName(element),
     };
   }
 
-  async linkedinDirectBypass(element, value, element_id) {
+  async linkedinEditorInput(element, value, element_id) {
     element.scrollIntoView({ behavior: "smooth", block: "center" });
     await new Promise((r) => setTimeout(r, 200));
 
@@ -301,13 +300,13 @@ class BrowserAutomation {
       element_id: element_id,
       value: value,
       actual_value: currentText,
-      method: "linkedin_direct_bypass",
+      method: "linkedin_editor_input",
       execCommand_result: execResult,
       element_name: this.getElementName(element),
     };
   }
 
-  async facebookDirectBypass(element, value, element_id) {
+  async facebookEditorInput(element, value, element_id) {
     element.scrollIntoView({ behavior: "smooth", block: "center" });
     await new Promise((r) => setTimeout(r, 200));
 
@@ -336,15 +335,15 @@ class BrowserAutomation {
       element_id: element_id,
       value: value,
       actual_value: currentText,
-      method: "facebook_direct_bypass",
+      method: "facebook_editor_input",
       execCommand_result: execResult,
       element_name: this.getElementName(element),
     };
   }
 
-  // Reached only if a platform config names a bypassMethod without its own case.
-  // Kept as the extension point for adding a platform to ANTI_DETECTION_PLATFORMS.
-  async genericDirectBypass(element, value, element_id) {
+  // Reached only if a platform config names a editorMethod without its own case.
+  // Kept as the extension point for adding a platform to RICH_EDITOR_PLATFORMS.
+  async genericEditorInput(element, value, element_id) {
     element.scrollIntoView({ behavior: "smooth", block: "center" });
     await new Promise((r) => setTimeout(r, 200));
 
@@ -362,7 +361,7 @@ class BrowserAutomation {
       element_id: element_id,
       value: value,
       actual_value: currentText,
-      method: "generic_direct_bypass",
+      method: "generic_editor_input",
       execCommand_result: execResult,
       element_name: this.getElementName(element),
     };
@@ -445,28 +444,28 @@ class BrowserAutomation {
     let usedMethod = "quick_discovery";
 
     try {
-      // Check for anti-detection bypass first
+      // Check for a known rich-editor platform first
       const hostname = window.location.hostname;
-      const platformConfig = this.detectAntiDetectionPlatform(hostname);
+      const platformConfig = this.detectRichEditorPlatform(hostname);
 
       if (
         platformConfig &&
         (intent_hint.includes("post") || intent_hint.includes("tweet"))
       ) {
-        const bypassResult = await this.tryAntiDetectionPatterns(
+        const editorResult = await this.tryRichEditorPatterns(
           intent_hint,
           platformConfig
         );
-        if (bypassResult.confidence > 0.9) {
-          quickMatches = bypassResult.elements
+        if (editorResult.confidence > 0.9) {
+          quickMatches = editorResult.elements
             .slice(0, 3)
             .map((el) => this.compressElement(el, true));
-          usedMethod = "anti_detection_bypass";
+          usedMethod = "rich_editor_match";
         }
       }
 
     } catch (error) {
-      console.warn("Anti-detection pattern matching failed:", error);
+      console.warn("Rich-editor pattern matching failed:", error);
     }
 
     // If no pattern matches, do a quick viewport scan
@@ -486,7 +485,7 @@ class BrowserAutomation {
         element_count: viewportElements,
         viewport_elements: quickMatches.length,
         suggested_phase2: suggestedAreas,
-        anti_detection_platform: this.detectAntiDetectionPlatform(
+        rich_editor_platform: this.detectRichEditorPlatform(
           window.location.hostname
         )
           ? window.location.hostname
@@ -504,7 +503,7 @@ class BrowserAutomation {
     return result;
   }
 
-  async tryAntiDetectionPatterns(intent_hint, platformConfig) {
+  async tryRichEditorPatterns(intent_hint, platformConfig) {
     const elements = [];
 
     // Try to find platform-specific elements
@@ -519,7 +518,7 @@ class BrowserAutomation {
           type: "textarea",
           selector: platformConfig.selectors.textarea,
           name: this.getElementName(textareaElement),
-          confidence: 0.95, // High confidence for anti-detection platforms
+          confidence: 0.95, // High confidence on known rich-editor platforms
           element: textareaElement,
         });
       }
@@ -539,13 +538,13 @@ class BrowserAutomation {
         });
       }
     } catch (error) {
-      console.warn("Anti-detection pattern matching failed:", error);
+      console.warn("Rich-editor pattern matching failed:", error);
     }
 
     return {
       elements,
       confidence: elements.length > 0 ? 0.95 : 0,
-      method: "anti_detection_patterns",
+      method: "rich_editor_patterns",
       platform: window.location.hostname,
     };
   }
