@@ -84,6 +84,9 @@ class BrowserAutomation {
         case "extract_content":
           result = await this.extractContent(data);
           break;
+        case "page_text":
+          result = await this.getPageText(data);
+          break;
         case "element_click":
           result = await this.clickElement(data);
           break;
@@ -646,6 +649,100 @@ class BrowserAutomation {
         extracted_at: new Date().toISOString(),
       };
     }
+  }
+
+  /**
+   * Return the page's visible text (innerText, so no <script>/<style> bodies),
+   * after auto-scrolling to trigger lazy-loaded content.
+   *
+   * Auto-scroll steps the document to the bottom until its height stops
+   * growing for two rounds, or max_scrolls is reached, then restores the
+   * reader's original scroll position. Every limit that cuts content short is
+   * reported in `truncation`, never applied silently.
+   */
+  async getPageText(data = {}) {
+    const startTime = performance.now();
+    const autoScroll = data.auto_scroll !== false;
+    const maxScrolls = data.max_scrolls ?? 15;
+    const maxChars = data.max_chars ?? 200000;
+    const waitMs = data.scroll_wait ?? 800;
+    const truncation = [];
+
+    const expand = data.expand !== false;
+    let expanded = expand ? await this.expandCollapsedContent() : 0;
+
+    let scrollRounds = 0;
+    if (autoScroll) {
+      const scroller = document.scrollingElement || document.documentElement;
+      const origin = { x: window.scrollX, y: window.scrollY };
+      let lastHeight = scroller.scrollHeight;
+      let stableRounds = 0;
+      while (scrollRounds < maxScrolls && stableRounds < 2) {
+        window.scrollTo(0, scroller.scrollHeight);
+        scrollRounds++;
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        const height = scroller.scrollHeight;
+        stableRounds = height > lastHeight ? 0 : stableRounds + 1;
+        lastHeight = height;
+      }
+      if (stableRounds < 2) {
+        truncation.push(
+          `auto-scroll stopped after ${scrollRounds} rounds while the page was still growing (likely an infinite feed); content further down was not loaded`
+        );
+      }
+      window.scrollTo(origin.x, origin.y);
+      // Lazy-loaded content (e.g. comments) brings its own "Read more" buttons.
+      if (expand) expanded += await this.expandCollapsedContent();
+    }
+
+    let text = (document.body?.innerText || "").replace(/\n{3,}/g, "\n\n").trim();
+    const fullLength = text.length;
+    if (fullLength > maxChars) {
+      text = text.slice(0, maxChars);
+      truncation.push(
+        `text cut at ${maxChars} of ${fullLength} characters (max_chars)`
+      );
+    }
+
+    return {
+      title: document.title,
+      url: window.location.href,
+      text,
+      char_count: fullLength,
+      scroll_rounds: scrollRounds,
+      expanded,
+      truncation,
+      execution_time: Math.round(performance.now() - startTime),
+    };
+  }
+
+  /**
+   * One pass over "show more"-style expanders: opens closed <details> and
+   * clicks visible buttons whose whole label is a "more" phrase. Links are
+   * never clicked (they navigate), and labels must match exactly, so
+   * "Show more replies" and similar feed loaders are left alone.
+   * Returns the number of elements expanded.
+   */
+  async expandCollapsedContent(maxClicks = 50) {
+    const label = /^(…|\.\.\.)?\s*((show|read|see|view)\s+)?more(…|\.\.\.)?$/i;
+    let count = 0;
+    for (const details of document.querySelectorAll("details:not([open])")) {
+      details.open = true;
+      count++;
+    }
+    const candidates = document.querySelectorAll(
+      'button, [role="button"], tp-yt-paper-button'
+    );
+    for (const el of candidates) {
+      if (count >= maxClicks) break;
+      if (el.closest("a[href]") || el.getAttribute("aria-expanded") === "true") continue;
+      const text = (el.innerText || el.getAttribute("aria-label") || "").trim();
+      if (!label.test(text) || !el.getClientRects().length) continue;
+      el.click();
+      count++;
+    }
+    if (count) await new Promise((resolve) => setTimeout(resolve, 500));
+    return count;
   }
 
   extractArticleContent(summarize = true) {

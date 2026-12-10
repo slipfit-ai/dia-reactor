@@ -457,6 +457,9 @@ function formatToolResult(toolName, result) {
     case "page_extract_content":
       return formatContentExtractionResult(result, metadata);
 
+    case "page_text":
+      return formatPageTextResult(result, metadata);
+
     case "element_click":
       return formatElementClickResult(result, metadata);
 
@@ -512,6 +515,20 @@ function formatToolResult(toolName, result) {
       // Tools without a dedicated formatter (get_bookmarks, add_bookmark)
       return JSON.stringify(result, null, 2);
   }
+}
+
+function formatPageTextResult(result, metadata) {
+  // Truncation goes first so a reader can't miss that the context is partial.
+  const truncated = result.truncation?.length
+    ? `⚠️ Truncated — partial content:\n${result.truncation
+        .map((t) => `- ${t}`)
+        .join("\n")}\n\n`
+    : "";
+  return (
+    `${truncated}📖 ${result.title || "(untitled)"}\n🌐 ${result.url}\n` +
+    `${result.char_count} chars · ${result.scroll_rounds} scroll rounds · ${result.expanded ?? 0} expanded${result.foregrounded ? " · read in foreground" : ""}\n\n` +
+    `${result.text}\n\n${JSON.stringify(metadata, null, 2)}`
+  );
 }
 
 function formatPageAnalyzeResult(result, metadata) {
@@ -1046,6 +1063,22 @@ function getFallbackTools() {
           },
         },
         required: ["content_type"],
+      },
+    },
+    {
+      name: "page_text",
+      description:
+        "📖 Read the full visible text of any tab (innerText, no script/JSON noise). Auto-scrolls first to load lazy content, then restores the scroll position. Discarded (unloaded) tabs are reloaded in the background first. Any cut-off is reported under 'Truncated', never silent. (Extension required)",
+      inputSchema: {
+        type: "object",
+        properties: {
+          tab_id: { type: "number", description: "Tab to read; from tab_list. Omit for the active tab." },
+          auto_scroll: { type: "boolean", default: true, description: "Scroll to the bottom until the page stops growing" },
+          max_scrolls: { type: "number", default: 15, description: "Cap on auto-scroll rounds" },
+          max_chars: { type: "number", default: 200000, description: "Cap on returned characters" },
+          foreground: { type: "boolean", default: true, description: "Bring the tab to the front while auto-scrolling, then restore the previously active tab" },
+          expand: { type: "boolean", default: true, description: "Click 'show more'-style buttons and open <details> before reading" },
+        },
       },
     },
     {

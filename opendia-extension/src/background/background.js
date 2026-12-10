@@ -530,7 +530,45 @@ function getAvailableTools() {
         required: ["content_type"]
       }
     },
-    
+    {
+      name: "page_text",
+      description: "📖 Read the full visible text of any tab (innerText, no script/JSON noise). Auto-scrolls first to load lazy content, then restores the scroll position. Discarded (unloaded) tabs are reloaded in the background first. Any cut-off is reported under 'Truncated', never silent.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          tab_id: {
+            type: "number",
+            description: "Tab to read; from tab_list. Omit for the active tab."
+          },
+          auto_scroll: {
+            type: "boolean",
+            default: true,
+            description: "Scroll to the bottom until the page stops growing, to trigger lazy-loading"
+          },
+          max_scrolls: {
+            type: "number",
+            default: 15,
+            description: "Cap on auto-scroll rounds (infinite feeds never stop growing)"
+          },
+          max_chars: {
+            type: "number",
+            default: 200000,
+            description: "Cap on returned characters"
+          },
+          foreground: {
+            type: "boolean",
+            default: true,
+            description: "Bring the tab to the front while auto-scrolling (lazy-loading only fires in the foreground), then restore the previously active tab"
+          },
+          expand: {
+            type: "boolean",
+            default: true,
+            description: "Click 'show more'-style buttons and open <details> before reading"
+          }
+        }
+      }
+    },
+
     // Element Interaction Tools
     {
       name: "element_click",
@@ -1070,6 +1108,9 @@ async function handleMCPRequest(message) {
       case "page_extract_content":
         result = await sendToContentScript('extract_content', params, params.tab_id);
         break;
+      case "page_text":
+        result = await readPageText(params);
+        break;
       case "element_click":
         result = await sendToContentScript('element_click', params, params.tab_id);
         break;
@@ -1175,8 +1216,49 @@ async function resolveTargetTab(tabId = null) {
   return activeTab;
 }
 
+/**
+ * Load a discarded tab in place without activating it. Chromium can't inject
+ * into a discarded tab ("Cannot access contents"); reloading restores it while
+ * it stays in the background. Waits up to timeoutMs for status "complete".
+ */
+async function wakeDiscardedTab(tab, timeoutMs = 12000) {
+  if (!tab.discarded && tab.status !== 'unloaded') return tab;
+  console.log(`💤 Tab ${tab.id} is discarded; reloading it in the background`);
+  await browser.tabs.reload(tab.id);
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const current = await browser.tabs.get(tab.id);
+    if (current.status === 'complete' && !current.discarded) return current;
+  }
+  throw new Error(`Tab ${tab.id} was discarded and did not finish reloading within ${timeoutMs}ms; retry the call`);
+}
+
+/**
+ * page_text with lazy-load support. Chromium doesn't fire scroll-triggered
+ * loading (IntersectionObserver) in tabs that aren't being drawn: measured on
+ * YouTube, 8,243 chars read in the background vs 42,033 in the foreground.
+ * So when auto-scrolling, the tab is brought to the front for the read and
+ * the window's previously active tab is restored afterwards, even on error.
+ */
+async function readPageText(params) {
+  const target = await resolveTargetTab(params.tab_id);
+  const foreground = params.auto_scroll !== false && params.foreground !== false;
+  if (!foreground || target.active) {
+    return sendToContentScript('page_text', params, target.id);
+  }
+  const [previous] = await browser.tabs.query({ active: true, windowId: target.windowId });
+  await browser.tabs.update(target.id, { active: true });
+  try {
+    const result = await sendToContentScript('page_text', params, target.id);
+    return { ...result, foregrounded: true };
+  } finally {
+    if (previous) await browser.tabs.update(previous.id, { active: true });
+  }
+}
+
 async function sendToContentScript(action, data, targetTabId = null) {
-  const targetTab = await resolveTargetTab(targetTabId);
+  const targetTab = await wakeDiscardedTab(await resolveTargetTab(targetTabId));
 
   // Ensure content script is available in the target tab
   await ensureContentScriptReady(targetTab.id);
