@@ -22,7 +22,7 @@ if (/^(un)?install(-sidebar)?$/.test(args[0])) {
   const node = args.find(arg => arg.startsWith('--node='))?.slice('--node='.length);
   require('./install.js').run(args[0], __filename, node || undefined);
 }
-const { readSidebars } = require('./sidebar.js');
+const { readSidebars, listSidebar, formatSidebar, SIDEBAR_LIST_TOOL } = require('./sidebar.js');
 const sseOnly = args.includes('--sse-only');
 
 // Prefix every log line with an ISO time, so the log can show when the
@@ -361,7 +361,7 @@ async function handleMCPRequest(request) {
             `Returning ${availableTools.length} tools from extension`
           );
           result = {
-            tools: availableTools.map((tool) => ({
+            tools: [...availableTools, SIDEBAR_LIST_TOOL].map((tool) => ({
               name: tool.name,
               description: tool.description,
               inputSchema: withProfileArg(tool.inputSchema),
@@ -371,7 +371,7 @@ async function handleMCPRequest(request) {
           // Return basic fallback tools
           console.error("Extension not connected, returning fallback tools");
           result = {
-            tools: getFallbackTools(),
+            tools: [...getFallbackTools(), SIDEBAR_LIST_TOOL],
           };
         }
         // Record what the client now believes, so notifyToolsListChanged only
@@ -1555,6 +1555,14 @@ async function runTool(toolName, rawArgs) {
     return listTabsInAllProfiles(args);
   }
   const profile = await chooseProfile(profileName, args);
+  if (toolName === SIDEBAR_LIST_TOOL.name) {
+    const listTabs = async () => {
+      const result = await callBrowserTool(profile, "tab_list", { current_window_only: false });
+      rememberTabOwners(profile, "tab_list", result);
+      return result.tabs;
+    };
+    return `🧭 Profile: ${profile.name}\n\n${formatSidebar(await listSidebar(profile.name, listTabs))}`;
+  }
   const result = await callBrowserTool(profile, toolName, args);
   rememberTabOwners(profile, toolName, result);
   const text = formatToolResult(toolName, result);

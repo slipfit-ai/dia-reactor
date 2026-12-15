@@ -94,7 +94,9 @@ async function run() {
     // --- re-list now returns the extension's schemas ---
     send({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
     await sleep(300);
-    const after = resultFor(3)?.tools || [];
+    const listed = resultFor(3)?.tools || [];
+    assert("the server's own sidebar_list is listed too", listed.some((t) => t.name === 'sidebar_list'));
+    const after = listed.filter((t) => t.name !== 'sidebar_list');
     assert('re-list returns extension tools', after.length === 2, `${after.length} tools`);
     assert('extension schemas carry tab_id',
       after.every((t) => t.inputSchema?.properties?.tab_id));

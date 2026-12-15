@@ -11,7 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { SUPPORT_DIR, HELPER_PATH, SOCKET_PATH } = require('./sidebar.js');
+const { SUPPORT_DIR, HELPER_APP, HELPER_PATH, SOCKET_PATH } = require('./sidebar.js');
 
 const LOG_DIR = path.join(os.homedir(), 'Library', 'Logs', 'dia-reactor');
 
@@ -26,7 +26,7 @@ function agent(label, logName) {
 
 const SERVER = agent('ai.slipfit.dia-reactor', 'server.log');
 const SIDEBAR = agent('ai.slipfit.dia-reactor.sidebar', 'sidebar.log');
-const HELPER_SOURCE = path.join(__dirname, 'sidebar-helper', 'main.swift');
+const HELPER_SOURCE = path.join(__dirname, 'sidebar-helper');
 const DOMAIN = `gui/${process.getuid?.()}`;
 
 /** XML-escapes a value for a plist <string>. */
@@ -113,19 +113,32 @@ function install(serverPath, nodePath) {
 }
 
 /**
- * Compiles the sidebar helper and starts it. Separate from `install` because a
+ * Compiles the sidebar helper and starts it. It's packaged as an app so that
+ * System Settings shows its name and icon. Separate from `install` because a
  * rebuilt binary is expected to need its Accessibility permission again, which
  * a routine server reinstall shouldn't cost.
  */
 function installSidebar() {
+  const run = (command, ...args) => execFileSync(command, args, { stdio: 'inherit' });
+  // Built beside the live app and swapped in, so a failed build changes nothing.
+  const staged = path.join(SUPPORT_DIR, 'build', path.basename(HELPER_APP));
+  const contents = path.join(staged, 'Contents');
   fs.mkdirSync(SUPPORT_DIR, { recursive: true, mode: 0o700 });
-  const built = `${HELPER_PATH}.new`;
-  execFileSync('xcrun', ['swiftc', '-O', HELPER_SOURCE, '-o', built], { stdio: 'inherit' });
-  execFileSync('codesign', ['--force', '--sign', '-', '--identifier', SIDEBAR.label, built], { stdio: 'inherit' });
-  fs.renameSync(built, HELPER_PATH);
+  fs.rmSync(path.dirname(staged), { recursive: true, force: true });
+  fs.mkdirSync(path.join(contents, 'MacOS'), { recursive: true });
+  fs.mkdirSync(path.join(contents, 'Resources'));
+  fs.copyFileSync(path.join(HELPER_SOURCE, 'Info.plist'), path.join(contents, 'Info.plist'));
+  fs.copyFileSync(path.join(HELPER_SOURCE, 'AppIcon.icns'), path.join(contents, 'Resources', 'AppIcon.icns'));
+  run('xcrun', 'swiftc', '-O', path.join(HELPER_SOURCE, 'main.swift'),
+    '-o', path.join(contents, 'MacOS', path.basename(HELPER_PATH)));
+  run('codesign', '--force', '--sign', '-', staged);
+
+  fs.rmSync(HELPER_APP, { recursive: true, force: true });
+  fs.renameSync(staged, HELPER_APP);
+  fs.rmSync(path.dirname(staged), { recursive: true });
   bootstrap(SIDEBAR, [HELPER_PATH, SOCKET_PATH]);
   console.error(`✅ Sidebar helper installed as launchd agent ${SIDEBAR.label}`);
-  console.error(`   helper: ${HELPER_PATH}`);
+  console.error(`   helper: ${HELPER_APP}`);
   console.error(`   log:    ${SIDEBAR.logPath}`);
   console.error('👉 Turn on dia-reactor-sidebar in System Settings → Privacy & Security → Accessibility.');
   console.error('   If it was already on from an earlier build, remove it with − and add it again.');
@@ -133,7 +146,7 @@ function installSidebar() {
 
 function uninstallSidebar() {
   remove(SIDEBAR);
-  fs.rmSync(HELPER_PATH, { force: true });
+  fs.rmSync(HELPER_APP, { recursive: true, force: true });
   fs.rmSync(SOCKET_PATH, { force: true });
 }
 

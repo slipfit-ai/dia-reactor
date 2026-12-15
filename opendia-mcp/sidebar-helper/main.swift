@@ -1,4 +1,4 @@
-// Reads Dia's sidebar through the macOS accessibility tree.
+// Reads Dia's sidebar through the macOS accessibility tree, and opens its items.
 //
 // This runs as its own launchd agent because macOS checks the Accessibility
 // permission of the process launchd started, not of the program making the
@@ -8,7 +8,13 @@
 // it stays dumb: it reports raw elements, and the Node side interprets them.
 //
 // Protocol: one connection per request on a Unix socket only this user can open.
-// The client sends one JSON line, {"op":"read"}, and gets one JSON line back.
+// The client sends one JSON line and gets one back. Windows are named by their
+// exact title, items by position plus title, so a stale request fails instead of
+// touching the wrong item.
+//   {"op":"read"}                                        every window's sidebar
+//   {"op":"links","window":T}                            one sidebar, with URLs
+//   {"op":"press","window":T,"index":N,"title":T}        open one item
+//   {"op":"page","window":T}                             text of the page on show
 
 import AppKit
 import ApplicationServices
@@ -56,22 +62,26 @@ func frame(_ element: AXUIElement) -> [String: Double]? {
   return ["x": point.x, "y": point.y, "width": extent.width, "height": extent.height]
 }
 
-/// Action names. Custom ones arrive as "Name:Copy Link\nTarget:…"; keep the label.
 func actions(_ element: AXUIElement) -> [String] {
   var names: CFArray?
   guard AXUIElementCopyActionNames(element, &names) == .success else { return [] }
-  return (names as? [String] ?? []).map { name in
-    guard name.hasPrefix("Name:") else { return name }
-    return String(name.dropFirst("Name:".count).prefix { $0 != "\n" })
-  }
+  return names as? [String] ?? []
+}
+
+/// Custom actions are named "Name:Copy Link\nTarget:…"; this is the readable part.
+func label(_ action: String) -> String {
+  guard action.hasPrefix("Name:") else { return action }
+  return String(action.dropFirst("Name:".count).prefix { $0 != "\n" })
 }
 
 func describe(_ element: AXUIElement) -> [String: Any] {
   var item: [String: Any] = [
     "role": string(element, kAXRoleAttribute),
     "title": string(element, kAXTitleAttribute),
-    "actions": actions(element),
+    "actions": actions(element).map(label),
     "childCount": children(element).count,
+    // A split view holds one label per page; its title joins them ambiguously.
+    "texts": children(element, role: kAXStaticTextRole).map { string($0, kAXValueAttribute) },
   ]
   item["selected"] = (attribute(element, kAXValueAttribute) as? NSNumber)?.boolValue
   item["frame"] = frame(element)
@@ -85,22 +95,45 @@ func sidebar(of window: AXUIElement) -> AXUIElement? {
     .first { !children($0, role: kAXRadioButtonRole).isEmpty }
 }
 
-func readSidebars() -> [String: Any] {
-  guard AXIsProcessTrusted() else {
-    return ["ok": false, "error": "not_trusted"]
-  }
+struct Failure: Error {
+  let name: String
+  var code: Int32?
+}
+
+func diaWindows() throws -> [AXUIElement] {
+  guard AXIsProcessTrusted() else { throw Failure(name: "not_trusted") }
   guard let dia = NSRunningApplication.runningApplications(withBundleIdentifier: diaBundleID).first else {
-    return ["ok": false, "error": "dia_not_running"]
+    throw Failure(name: "dia_not_running")
   }
   let app = AXUIElementCreateApplication(dia.processIdentifier)
   AXUIElementSetMessagingTimeout(app, axTimeoutSeconds)
-
   var value: CFTypeRef?
   let status = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value)
-  guard status == .success else {
-    return ["ok": false, "error": "ax_error", "code": status.rawValue]
-  }
-  let windows = (value as? [AXUIElement] ?? []).map { window -> [String: Any] in
+  guard status == .success else { throw Failure(name: "ax_error", code: status.rawValue) }
+  let visible = value as? [AXUIElement] ?? []
+  // The window list leaves out other Spaces, where Dia sits whenever the user is
+  // working in a full-screen app. The main window is still reported there.
+  guard let main = attribute(app, kAXMainWindowAttribute) else { return visible }
+  let mainWindow = main as! AXUIElement
+  return visible.contains { CFEqual($0, mainWindow) } ? visible : visible + [mainWindow]
+}
+
+func window(titled title: Any?) throws -> AXUIElement {
+  guard let title = title as? String,
+    let match = try diaWindows().first(where: { string($0, kAXTitleAttribute) == title })
+  else { throw Failure(name: "window_not_found") }
+  return match
+}
+
+func sidebarItems(of window: AXUIElement) throws -> [AXUIElement] {
+  guard let list = sidebar(of: window) else { throw Failure(name: "sidebar_not_found") }
+  return children(list)
+}
+
+// MARK: - Operations
+
+func readSidebars() throws -> [String: Any] {
+  let windows = try diaWindows().map { window -> [String: Any] in
     let list = sidebar(of: window)
     return [
       "title": string(window, kAXTitleAttribute),
@@ -108,7 +141,115 @@ func readSidebars() -> [String: Any] {
       "items": list.map { children($0).map(describe) } ?? [],
     ]
   }
-  return ["ok": true, "windows": windows]
+  return ["windows": windows]
+}
+
+/// Runs Dia's own Copy Link on every item that has it. The URL only comes out
+/// through the clipboard, so the user's contents are put back afterwards.
+func readLinks(_ request: [String: Any]) throws -> [String: Any] {
+  let elements = try sidebarItems(of: window(titled: request["window"]))
+  let clipboard = NSPasteboard.general
+  let saved = try saveClipboard(clipboard)
+  var lastChange = clipboard.changeCount
+
+  let items = elements.map { element -> [String: Any] in
+    var item = describe(element)
+    guard let copyLink = actions(element).first(where: { label($0) == "Copy Link" }) else { return item }
+    AXUIElementPerformAction(element, copyLink as CFString)
+    // Dia fills the clipboard shortly after the action returns.
+    for _ in 0..<100 where clipboard.changeCount == lastChange { usleep(10_000) }
+    if clipboard.changeCount != lastChange {
+      item["url"] = clipboard.string(forType: .string)
+      lastChange = clipboard.changeCount
+    }
+    return item
+  }
+  return ["items": items, "clipboardRestored": restoreClipboard(clipboard, to: saved, lastChange: lastChange)]
+}
+
+func press(_ request: [String: Any]) throws -> [String: Any] {
+  let elements = try sidebarItems(of: window(titled: request["window"]))
+  guard let index = request["index"] as? Int, elements.indices.contains(index),
+    string(elements[index], kAXRoleAttribute) == kAXRadioButtonRole,
+    string(elements[index], kAXTitleAttribute) == request["title"] as? String
+  else { throw Failure(name: "item_moved") }
+  // Dia opens the item yet reports an error, so the caller checks what is selected.
+  return ["status": AXUIElementPerformAction(elements[index], kAXPressAction as CFString).rawValue]
+}
+
+/// Text of the page on show, in reading order. Dia chats have no other reader:
+/// extensions can't run in them.
+func readPage(_ request: [String: Any]) throws -> [String: Any] {
+  let areas = children(try window(titled: request["window"]), role: kAXScrollAreaRole)
+    .flatMap { children($0, role: "AXWebArea") }
+  guard !areas.isEmpty else { throw Failure(name: "page_not_found") }
+
+  func texts(_ element: AXUIElement) -> [[String: String]] {
+    let role = string(element, kAXRoleAttribute)
+    let text =
+      [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute]
+      .lazy.map { string(element, $0) }.first { !$0.isEmpty }
+    let own = text.map { [["role": role, "text": $0]] } ?? []
+    return own + children(element).flatMap(texts)
+  }
+  return ["pages": areas.map { ["title": string($0, kAXTitleAttribute), "texts": texts($0)] }]
+}
+
+// MARK: - Clipboard
+
+/// One format of one clipboard item. Their order matters: apps paste the first they support.
+struct ClipboardFormat: Equatable {
+  let type: NSPasteboard.PasteboardType
+  let data: Data
+}
+typealias ClipboardContents = [[ClipboardFormat]]
+
+func clipboardContents(_ clipboard: NSPasteboard) -> ClipboardContents {
+  (clipboard.pasteboardItems ?? []).map { item in
+    item.types.compactMap { type in item.data(forType: type).map { ClipboardFormat(type: type, data: $0) } }
+  }
+}
+
+func saveClipboard(_ clipboard: NSPasteboard) throws -> ClipboardContents {
+  // Password managers clear what they copied only while it is still the latest
+  // change. Putting a password back would make it outlive that.
+  let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+  if clipboard.types?.contains(concealed) == true { throw Failure(name: "clipboard_concealed") }
+  return clipboardContents(clipboard)
+}
+
+/// True when the clipboard ends up as it was. If the user copied something
+/// meanwhile, theirs is newer and stays.
+func restoreClipboard(_ clipboard: NSPasteboard, to saved: ClipboardContents, lastChange: Int) -> Bool {
+  guard clipboard.changeCount == lastChange else { return true }
+  clipboard.clearContents()
+  let items = saved.map { contents -> NSPasteboardItem in
+    let item = NSPasteboardItem()
+    contents.forEach { item.setData($0.data, forType: $0.type) }
+    return item
+  }
+  if !items.isEmpty { clipboard.writeObjects(items) }
+  return clipboardContents(clipboard) == saved
+}
+
+func perform(_ request: [String: Any]) -> [String: Any] {
+  do {
+    let result: [String: Any]
+    switch request["op"] as? String {
+    case "read": result = try readSidebars()
+    case "links": result = try readLinks(request)
+    case "press": result = try press(request)
+    case "page": result = try readPage(request)
+    default: throw Failure(name: "unknown_op")
+    }
+    return result.merging(["ok": true]) { $1 }
+  } catch let failure as Failure {
+    var reply: [String: Any] = ["ok": false, "error": failure.name]
+    reply["code"] = failure.code
+    return reply
+  } catch {
+    return ["ok": false, "error": "\(error)"]
+  }
 }
 
 // MARK: - Socket
@@ -158,9 +299,7 @@ func respond(to client: Int32) {
   setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
 
   let request = try? JSONSerialization.jsonObject(with: readLine(from: client)) as? [String: Any]
-  let response =
-    request?["op"] as? String == "read"
-    ? readSidebars() : ["ok": false, "error": "unknown_op"]
+  let response = perform(request ?? [:])
 
   guard var payload = try? JSONSerialization.data(withJSONObject: response) else { return }
   payload.append(UInt8(ascii: "\n"))
