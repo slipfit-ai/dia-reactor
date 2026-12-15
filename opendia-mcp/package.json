@@ -11,7 +11,7 @@
     "tunnel": "node server.js --tunnel",
     "sse-only": "node server.js --sse-only",
     "tunnel-sse": "node server.js --tunnel --sse-only",
-    "test": "node --check server.js && node test-protocol.js && node test-connection.js && node test-profiles.js && node test-config.js"
+    "test": "node --check server.js && node test-protocol.js && node test-connection.js && node test-profiles.js && node test-config.js && node test-sidebar.js"
   },
   "keywords": [
     "mcp",
@@ -41,6 +41,8 @@
     "server.js",
     "README.md",
     "install.js",
-    "forward.js"
+    "forward.js",
+    "sidebar.js",
+    "sidebar-helper"
   ]
 }

@@ -16,11 +16,13 @@ const { spawn } = require('child_process');
 // Command line argument parsing
 const args = process.argv.slice(2);
 
-// `install` / `uninstall` manage the launchd agent and exit; they never start a server.
-if (args[0] === 'install' || args[0] === 'uninstall') {
+// `install`, `install-sidebar` and their uninstalls manage the launchd agents and
+// exit; they never start a server.
+if (/^(un)?install(-sidebar)?$/.test(args[0])) {
   const node = args.find(arg => arg.startsWith('--node='))?.slice('--node='.length);
   require('./install.js').run(args[0], __filename, node || undefined);
 }
+const { readSidebars } = require('./sidebar.js');
 const sseOnly = args.includes('--sse-only');
 
 // Prefix every log line with an ISO time, so the log can show when the
@@ -1909,6 +1911,17 @@ app.get('/health', (req, res) => {
       'SSE transport for online AI services'
     ]
   });
+});
+
+// Raw sidebar elements as the launchd helper reports them. Shows whether the
+// running server can read the sidebar, which a terminal run can't prove: macOS
+// attributes the Accessibility permission differently there.
+app.get('/sidebar', requireToken, async (req, res) => {
+  try {
+    res.json({ windows: await readSidebars() });
+  } catch (error) {
+    res.status(503).json({ error: error.message });
+  }
 });
 
 // Port discovery endpoint for the browser extension
