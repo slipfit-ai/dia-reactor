@@ -82,22 +82,23 @@ function structureError(expected, index, item) {
  * Turns raw elements into sidebar entries, in order:
  *   { type: 'tab', index, title, url, active, group }
  *   { type: 'chat', index, title, active, group }
- *   { type: 'split', index, title, pages: [{ title }], active, group }
+ *   { type: 'split', index, title, active, group }
  *   { type: 'collapsed_group' }
+ * Tabs and splits also get `sideChat`: a Dia chat is open beside the page.
  * `group` numbers the expanded group an entry sits in, or is null. Groups carry
  * no name in the accessibility tree, and a collapsed one hides its members.
  */
 function interpretSidebar(items) {
-  const [newTab, ...rest] = items;
-  if (newTab?.role !== 'AXUnknown' || newTab.childCount !== 1) {
-    throw structureError('"+ New Tab" first', 0, newTab);
-  }
+  // Dia sometimes shows a "Recents" header above "+ New Tab".
+  const start = items.findIndex((item) => item.role === 'AXUnknown' && item.childCount === 1);
+  if (start < 0) throw structureError('a "+ New Tab" button', 0, items[0]);
+  const newTab = items[start];
   const left = newTab.frame.x;
   let groupCount = 0;
   let openGroup = null;
 
-  return rest.flatMap((item, offset) => {
-    const index = offset + 1;
+  return items.slice(start + 1).flatMap((item, offset) => {
+    const index = start + 1 + offset;
     const { role, title, frame } = item;
 
     if (role === 'AXUnknown' && frame?.x === left) {
@@ -115,8 +116,10 @@ function interpretSidebar(items) {
     const entry = { index, title, active: item.selected === true, group: indented ? openGroup.number : null };
     // A Dia chat has no link; its own menu command is what tells it from a tab.
     if (item.actions.includes('Delete Chat…')) return [{ type: 'chat', ...entry }];
+    // Dia withdraws its "Chat With…" command while the page already has a chat beside it.
+    entry.sideChat = !item.actions.some((action) => action.startsWith('Chat With'));
     return item.actions.includes('Separate Tabs')
-      ? [{ type: 'split', ...entry, pages: item.texts.map((text) => ({ title: text })) }]
+      ? [{ type: 'split', ...entry }]
       : [{ type: 'tab', ...entry, url: item.url ?? null }];
   });
 }
@@ -134,44 +137,30 @@ function comparableUrl(url) {
   }
 }
 
-/**
- * Adds `tabId` to every entry the extension has a tab for, and `url` to split
- * pages. Split views have no Copy Link, so their pages match by title, and only
- * against tabs no other entry claimed.
- */
+/** Adds `tabId` to every tab entry the extension has a tab for. */
 function matchTabs(entries, tabs) {
   const unclaimed = [...tabs];
-  const claim = (matches) => {
-    const at = unclaimed.findIndex(matches);
-    return at < 0 ? null : unclaimed.splice(at, 1)[0];
-  };
-  const withTabs = entries.map((entry) => {
+  return entries.map((entry) => {
     if (entry.type !== 'tab' || !entry.url) return entry;
     const wanted = comparableUrl(entry.url);
-    return { ...entry, tabId: claim((tab) => comparableUrl(tab.url) === wanted)?.id ?? null };
-  });
-  return withTabs.map((entry) => entry.type !== 'split' ? entry : {
-    ...entry,
-    pages: entry.pages.map((page) => {
-      const tab = claim(({ title, url }) => url && title === page.title);
-      return { ...page, url: tab?.url ?? null, tabId: tab?.id ?? null };
-    }),
+    const at = unclaimed.findIndex((tab) => comparableUrl(tab.url) === wanted);
+    return { ...entry, tabId: at < 0 ? null : unclaimed.splice(at, 1)[0].id };
   });
 }
 
-/** True while some split page's URL is still unknown. */
-const missesUrls = (entry) => entry.type === 'split' && entry.pages.some((page) => !page.url);
-
+/** The accessibility title of every Dia chat, whatever the chat is called. */
+const CHAT_TITLE = 'Dia chat';
 const SPLIT_LOAD_TIMEOUT_MS = 10000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Profile names and window titles can differ in invisible emoji joiners. */
 const plain = (text) => text.replace(/[‍️]/g, '');
 
-/** The window showing a profile; its title reads "<profile>: <page>". */
+/** The window showing a profile; its title reads "<profile>: <page>", or just the profile while a page loads. */
 async function profileWindow(profileName, helper) {
   const windows = (await helper({ op: 'read' })).windows;
-  const match = windows.find(({ title }) => plain(title).startsWith(`${plain(profileName)}:`));
+  const name = plain(profileName);
+  const match = windows.find(({ title }) => plain(title) === name || plain(title).startsWith(`${name}:`));
   if (!match) {
     const open = windows.map(({ title }) => title).join(', ') || 'none';
     throw new Error(
@@ -203,37 +192,81 @@ async function openItem(profileName, index, count, helper) {
 }
 
 /**
+ * The panes of the split view that is open now: { pages: [{ title, url, tabId }],
+ * hasChat, complete }. The sidebar gives a split view one name and no links, so
+ * its pages are matched by title to tabs that no other entry claims. `taken`
+ * holds tab IDs of other split views. A pane can also be a Dia chat.
+ */
+async function splitPanes(profileName, split, entries, listTabs, helper, taken = new Set()) {
+  const deadline = Date.now() + SPLIT_LOAD_TIMEOUT_MS;
+  let previous = '';
+  for (;;) {
+    const { title: window, items } = await profileWindow(profileName, helper);
+    const shown = (await helper({ op: 'page', window })).pages;
+    const tabs = await listTabs();
+    const claimed = new Set([...taken, ...matchTabs(entries, tabs).map(({ tabId }) => tabId)]);
+    const free = tabs.filter((tab) => tab.url && !claimed.has(tab.id));
+    const pages = shown.filter(({ title }) => title !== CHAT_TITLE).map(({ title }) => {
+      const at = free.findIndex((tab) => tab.title === title);
+      const tab = at < 0 ? null : free.splice(at, 1)[0];
+      return { title, url: tab?.url ?? null, tabId: tab?.id ?? null };
+    });
+
+    // The sidebar item has one child per pane, plus one. Right after opening, the
+    // window can still show the last page, so two reads in a row must agree.
+    const complete = shown.length >= items[split.index].childCount - 1 && pages.every(({ tabId }) => tabId);
+    const current = JSON.stringify(pages);
+    if ((complete && current === previous) || Date.now() > deadline) {
+      return { pages, hasChat: pages.length < shown.length, complete };
+    }
+    previous = current;
+    await sleep(250);
+  }
+}
+
+/**
  * Lists one profile's sidebar. `listTabs` returns the extension's tabs.
  *
- * An unopened split view gives up its URLs only once it is open, so each one is
- * opened briefly and the user's own tab is brought back afterwards.
+ * A split view shows its pages only while it is open, so each one is opened
+ * briefly and the user's own tab is brought back afterwards.
  */
 async function listSidebar(profileName, listTabs, helper = ask) {
   const { title: window } = await profileWindow(profileName, helper);
   const { items, clipboardRestored } = await helper({ op: 'links', window });
   const raw = interpretSidebar(items);
-  let entries = matchTabs(raw, await listTabs());
-
-  const unopened = entries.filter(missesUrls);
+  const splits = raw.filter((entry) => entry.type === 'split');
   const original = raw.find((entry) => entry.active);
   const warnings = clipboardRestored ? [] : ['The clipboard could not be restored exactly.'];
-  if (unopened.length > 0 && !original) {
+  const panes = new Map();
+
+  if (splits.length > 0 && !original) {
     warnings.push('Split views were left unopened because no sidebar tab is active to return to. Ask the user to click one.');
-  } else if (unopened.length > 0) {
+  } else if (splits.length > 0) {
+    const taken = new Set();
     try {
-      for (const split of unopened) {
+      for (const split of splits) {
         await openItem(profileName, split.index, items.length, helper);
-        const deadline = Date.now() + SPLIT_LOAD_TIMEOUT_MS;
-        do {
-          await sleep(250);
-          entries = matchTabs(raw, await listTabs());
-        } while (missesUrls(entries.find(({ index }) => index === split.index)) && Date.now() < deadline);
+        const found = await splitPanes(profileName, split, raw, listTabs, helper, taken);
+        found.pages.forEach(({ tabId }) => tabId && taken.add(tabId));
+        panes.set(split.index, found);
       }
     } finally {
       await openItem(profileName, original.index, items.length, helper);
     }
   }
+
+  // Dia may rename a split view once it has been opened.
+  const { items: now } = splits.length ? await profileWindow(profileName, helper) : { items };
+  const entries = matchTabs(raw, await listTabs()).map((entry) => entry.type !== 'split' ? entry : {
+    ...entry, title: now[entry.index]?.title ?? entry.title, ...(panes.get(entry.index) ?? { pages: [], hasChat: false, complete: false }),
+  });
   return { entries, warnings };
+}
+
+/** Adds the number the agent sees and uses to name an item; collapsed groups get none. */
+function numberEntries(entries) {
+  let number = 0;
+  return entries.map((entry) => entry.type === 'collapsed_group' ? entry : { ...entry, number: ++number });
 }
 
 /** Renders listSidebar's result for the agent. */
@@ -248,16 +281,17 @@ function formatSidebar({ entries, warnings }) {
   const state = (tabId) => tabId ? `tab_id ${tabId}` : 'dormant, no tab_id until opened';
   const link = (url) => url ?? 'URL not available';
 
-  let number = 0;
-  const lines = entries.map((entry) => {
+  const lines = numberEntries(entries).map((entry) => {
+    const { number } = entry;
     if (entry.type === 'collapsed_group') return '▸ [collapsed group, contents hidden]';
     const indent = entry.group ? '   ' : '';
-    const tags = [entry.group && `group ${entry.group}`, entry.active && 'active'].filter(Boolean);
+    const tags = [entry.group && `group ${entry.group}`, entry.active && 'active', entry.sideChat && 'side-panel chat'].filter(Boolean);
     const suffix = tags.length ? ` [${tags.join(', ')}]` : '';
-    number += 1;
     if (entry.type === 'split') {
       const pages = entry.pages.map((page) => `${indent}   - ${page.title}\n${indent}     ${link(page.url)} (${state(page.tabId)})`);
-      return [`${indent}${number}. Split view${suffix}`, ...pages].join('\n');
+      if (entry.hasChat) pages.push(`${indent}   - a Dia chat, no URL`);
+      if (!entry.complete) pages.push(`${indent}   - some pages of this split view could not be identified`);
+      return [`${indent}${number}. ${entry.title}${suffix} (split view)`, ...pages].join('\n');
     }
     if (entry.type === 'chat') return `${indent}${number}. ${entry.title}${suffix}\n${indent}   Dia chat, no URL`;
     return `${indent}${number}. ${entry.title}${suffix}\n${indent}   ${link(entry.url)} (${state(entry.tabId)})`;
@@ -268,7 +302,7 @@ function formatSidebar({ entries, warnings }) {
     ...(collapsed.length
       ? [`⚠️ ${collapsed.length} collapsed group(s). Their tabs are missing below; ask the user to expand them, then list again:`, ...collapsed]
       : []),
-    `${number} sidebar item(s), in order:`,
+    `${entries.length - collapsed.length} sidebar item(s), in order:`,
     '',
     ...lines,
   ].join('\n');
@@ -277,11 +311,11 @@ function formatSidebar({ entries, warnings }) {
 const SIDEBAR_LIST_TOOL = {
   name: 'sidebar_list',
   description:
-    "List everything in a Dia profile's sidebar as the user sees it, in order: tabs, Dia chats, split views and groups, including dormant items that tab_list can't see. Pinned buttons and bookmarks are left out. The profile's window must be open in Dia. An unopened split view is opened briefly to get its URLs, then the user's tab is brought back. Collapsed groups hide their tabs: ask the user to expand them.",
+    "List everything in a Dia profile's sidebar as the user sees it, in order: tabs, Dia chats, split views and groups, including dormant items that tab_list can't see. Pinned buttons and bookmarks are left out. The profile's window must be open in Dia. Split views are opened briefly to see their pages, then the user's tab is brought back. Collapsed groups hide their tabs: ask the user to expand them.",
   inputSchema: { type: 'object', properties: {} },
 };
 
 module.exports = {
-  readSidebars, interpretSidebar, matchTabs, listSidebar, formatSidebar,
-  SIDEBAR_LIST_TOOL, SUPPORT_DIR, HELPER_APP, HELPER_PATH, SOCKET_PATH,
+  ask, readSidebars, profileWindow, openItem, interpretSidebar, matchTabs, splitPanes, numberEntries, listSidebar, formatSidebar, sleep,
+  CHAT_TITLE, SIDEBAR_LIST_TOOL, SUPPORT_DIR, HELPER_APP, HELPER_PATH, SOCKET_PATH,
 };

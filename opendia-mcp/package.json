@@ -43,6 +43,8 @@
     "install.js",
     "forward.js",
     "sidebar.js",
+    "sidebar-read.js",
+    "pdf.js",
     "sidebar-helper"
   ]
 }

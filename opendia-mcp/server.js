@@ -22,7 +22,10 @@ if (/^(un)?install(-sidebar)?$/.test(args[0])) {
   const node = args.find(arg => arg.startsWith('--node='))?.slice('--node='.length);
   require('./install.js').run(args[0], __filename, node || undefined);
 }
-const { readSidebars, listSidebar, formatSidebar, SIDEBAR_LIST_TOOL } = require('./sidebar.js');
+const { ask, readSidebars, profileWindow, listSidebar, formatSidebar, SIDEBAR_LIST_TOOL } = require('./sidebar.js');
+const { readSidebarItem, formatReading, returnTo, SIDEBAR_READ_TOOL } = require('./sidebar-read.js');
+const { NeedsUserError } = require('./pdf.js');
+const SIDEBAR_TOOLS = [SIDEBAR_LIST_TOOL, SIDEBAR_READ_TOOL];
 const sseOnly = args.includes('--sse-only');
 
 // Prefix every log line with an ISO time, so the log can show when the
@@ -361,7 +364,7 @@ async function handleMCPRequest(request) {
             `Returning ${availableTools.length} tools from extension`
           );
           result = {
-            tools: [...availableTools, SIDEBAR_LIST_TOOL].map((tool) => ({
+            tools: [...availableTools, ...SIDEBAR_TOOLS].map((tool) => ({
               name: tool.name,
               description: tool.description,
               inputSchema: withProfileArg(tool.inputSchema),
@@ -371,7 +374,7 @@ async function handleMCPRequest(request) {
           // Return basic fallback tools
           console.error("Extension not connected, returning fallback tools");
           result = {
-            tools: [...getFallbackTools(), SIDEBAR_LIST_TOOL],
+            tools: [...getFallbackTools(), ...SIDEBAR_TOOLS],
           };
         }
         // Record what the client now believes, so notifyToolsListChanged only
@@ -1555,18 +1558,70 @@ async function runTool(toolName, rawArgs) {
     return listTabsInAllProfiles(args);
   }
   const profile = await chooseProfile(profileName, args);
-  if (toolName === SIDEBAR_LIST_TOOL.name) {
-    const listTabs = async () => {
-      const result = await callBrowserTool(profile, "tab_list", { current_window_only: false });
-      rememberTabOwners(profile, "tab_list", result);
-      return result.tabs;
-    };
-    return `🧭 Profile: ${profile.name}\n\n${formatSidebar(await listSidebar(profile.name, listTabs))}`;
+  if (SIDEBAR_TOOLS.some((tool) => tool.name === toolName)) {
+    const text = await inTurn(() => runSidebarTool(profile, toolName, args));
+    return `🧭 Profile: ${profile.name}\n\n${text}`;
   }
-  const result = await callBrowserTool(profile, toolName, args);
+  const call = () => callBrowserTool(profile, toolName, args);
+  const result = toolName === "page_text"
+    ? await inTurn(() => keepingSelection(profile, call))
+    : await call();
   rememberTabOwners(profile, toolName, result);
   const text = formatToolResult(toolName, result);
   return profiles.size > 1 ? `🧭 Profile: ${profile.name}\n\n${text}` : text;
+}
+
+// Tools that switch tabs in the user's window run one at a time: two at once
+// would read each other's page and return to the wrong tab.
+let lastTurn = Promise.resolve();
+function inTurn(task) {
+  const turn = lastTurn.then(task);
+  lastTurn = turn.catch(() => {});
+  return turn;
+}
+
+async function runSidebarTool(profile, toolName, args) {
+  const listTabs = async () => {
+    const result = await callBrowserTool(profile, "tab_list", { current_window_only: false });
+    rememberTabOwners(profile, "tab_list", result);
+    return result.tabs;
+  };
+  if (toolName === SIDEBAR_LIST_TOOL.name) {
+    return formatSidebar(await listSidebar(profile.name, listTabs));
+  }
+  // The item is already in front, so the extension must not switch tabs itself.
+  const pageText = (tabId) => callBrowserTool(profile, "page_text", { tab_id: tabId, foreground: false });
+  const request = {
+    item: args.item, title: args.title, firstPage: args.pdf_first_page, maxPages: args.pdf_max_pages,
+  };
+  try {
+    return formatReading(await readSidebarItem(profile.name, request, { listTabs, pageText }));
+  } catch (error) {
+    if (error instanceof NeedsUserError) return `🙋 Needs the user: ${error.message}`;
+    throw error;
+  }
+}
+
+// After a Dia chat has been opened, Dia keeps reporting that chat as the active
+// tab, so the extension returns to it instead of the user's tab. Put the sidebar
+// back to what was really selected. Without the helper, the extension's own
+// guess has to do.
+async function keepingSelection(profile, task) {
+  const selected = async () => {
+    const { items } = await profileWindow(profile.name, ask);
+    return { index: items.findIndex((item) => item.selected), count: items.length };
+  };
+  const before = await selected().catch(() => null);
+  const result = await task();
+  if (before && before.index >= 0) {
+    try {
+      const after = await selected();
+      if (after.index !== before.index) await returnTo(profile.name, before.index, after.index, before.count, ask);
+    } catch (error) {
+      console.error(`Could not return to the user's tab: ${error.message}`);
+    }
+  }
+  return result;
 }
 
 // tab_list across every connected profile, one section per profile.
