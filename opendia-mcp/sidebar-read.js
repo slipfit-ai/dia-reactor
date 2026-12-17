@@ -214,7 +214,7 @@ function formatReading({ sections, warnings }) {
 const SIDEBAR_READ_TOOL = {
   name: 'sidebar_read',
   description:
-    "Read one sidebar item in full: a tab, a dormant item, a split view (all its pages), a Dia chat or a PDF. Run sidebar_list first and pass the item's number and title. The item is opened in the user's window while it is read, then the user's tab is brought back. A Dia chat in a page's side panel is included, labeled as separate. Anything cut off is listed at the top. A result starting with \"Needs the user\" (a password-protected or login-gated PDF) is a known limit: ask the user for the password or a local copy, don't try to work around it.",
+    "Read one sidebar item in full: a tab, a dormant item, a split view (all its pages), a Dia chat or a PDF. Run sidebar_list first and pass the item's number and title. The item is opened in the user's window while it is read, then the user's tab is brought back. A Dia chat in a page's side panel is included, labeled as separate. Read items one at a time. \"Not everything is here\" at the top lists what is missing: fetch the rest where the notice says how (a long PDF continues with pdf_first_page), otherwise tell the user what wasn't read. If chat text is missing, ask the user to bring Dia to the front on that page, then read it again. A result starting with \"Needs the user\" (a password-protected or login-gated PDF) is a known limit: ask the user for the password or a local copy, don't try to work around it.",
   inputSchema: {
     type: 'object',
     properties: {

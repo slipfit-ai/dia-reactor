@@ -348,7 +348,7 @@ async function handleMCPRequest(request) {
             version: SERVER_VERSION,
           },
           instructions:
-            "Reads and drives the Dia browser through the dia-reactor extension. Extension may take a moment to connect.",
+            "Reads and drives the Dia browser, one connection per Dia profile. When the user asks about their Dia tabs or sidebar, start with sidebar_list (everything in the sidebar, including dormant items tab_list can't see), then sidebar_read for each item's full content. Pass the profile the user names. Load both tools together; their descriptions cover collapsed groups, protected PDFs and cut-off content.",
         };
         break;
 

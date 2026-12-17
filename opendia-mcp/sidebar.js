@@ -311,7 +311,7 @@ function formatSidebar({ entries, warnings }) {
 const SIDEBAR_LIST_TOOL = {
   name: 'sidebar_list',
   description:
-    "List everything in a Dia profile's sidebar as the user sees it, in order: tabs, Dia chats, split views and groups, including dormant items that tab_list can't see. Pinned buttons and bookmarks are left out. The profile's window must be open in Dia. Split views are opened briefly to see their pages, then the user's tab is brought back. Collapsed groups hide their tabs: ask the user to expand them.",
+    "List everything in a Dia profile's sidebar as the user sees it, in order: tabs, Dia chats, split views and groups, including dormant items that tab_list can't see. Pinned buttons and bookmarks are left out. The profile's window must be open in Dia. Split views are opened briefly to see their pages, then the user's tab is brought back. Collapsed groups hide their tabs: tell the user where they are, ask them to expand them, then list again. Until then, the list is incomplete. Item numbers and tab IDs change as the sidebar changes, so refer to items by title or URL in anything you write down, and list again if the sidebar may have changed.",
   inputSchema: { type: 'object', properties: {} },
 };
 
